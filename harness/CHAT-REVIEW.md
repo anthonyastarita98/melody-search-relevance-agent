@@ -245,3 +245,16 @@ Total model spend for the session: about $0.17.
   - "Add vector search to #2" produced a full decision card. Accepting it built #6 at 0.629.
 - **Prompt tests**: 38 cases, 58 of 58 rules guarded. 35 of 38 passed on the first run; the 3 failures were stale or narrow tests, now fixed and passing 3 of 3.
 - **Known slow spot**: the first scoring after a server restart takes about 80 s on DBpedia (pure-Python BM25 over 2,852 documents × 210 queries × 6 strategies), then 0.9 s.
+
+## Round 13 (2026-12-06): first scoring after a restart, 87 s to 16 s
+
+- **Profiled a cold performance pass on DBpedia (87 s).** Query embeddings took 33 s, done one at a time. The schema was re-read 2,268 times from the 1.2 MB workspace file (22 s). The BM25 scorer rebuilt a word count for every document and field on every search (18 s). Document text was rebuilt and hashed for every vector search (14 s).
+- **Fixes**:
+  - Inverted indexes (term to documents, counts, and length norms) built once per field, so a search touches only matching documents.
+  - Rankings are kept as ids instead of copying every document.
+  - Fuzzy expansions are cached.
+  - The schema is cached until the workspace file changes, and defaults are built only when a key is missing.
+  - All of a strategy's searches are embedded in one batch.
+  - The document matrix is remembered per document list.
+- **Same results**: 3,524 rankings across the three samples are identical before and after, and the strategy scores are unchanged (#5 0.698, #6 0.629).
+- **Timing**: a cold pass takes 16 s (plus 4 s of library import), and a warm pass under 1 s. The first chat reply after a restart takes 23 s instead of about 80 s, and the next took 5 s.

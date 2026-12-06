@@ -248,10 +248,14 @@ def ranked_ids(strategy: dict, text: str, key: str | None = None) -> list[tuple[
     rankings = bucket["rankings"]
     if text not in rankings:
         weights, exact, title = _ranking(strategy)
-        ranked = score_products(text, strategy_products(strategy), weights, exact, bucket["stats"], title, _analysis(strategy),
-                                vector=_vector_leg(strategy, text), vector_weight=vector_weight(strategy),
-                                fusion=vector_settings(strategy)["fusion"], window=vector_settings(strategy)["k"])
-        rankings[text] = [(str(row["id"]), row["score"]) for row in ranked]
+        from melody.rank import ranked_indices
+
+        products = strategy_products(strategy)
+        vset = vector_settings(strategy) if vector_weight(strategy) else {"fusion": "linear", "k": 50}
+        order = ranked_indices(text, products, weights, exact, bucket["stats"], title, _analysis(strategy),
+                               vector=_vector_leg(strategy, text), vector_weight=vector_weight(strategy),
+                               fusion=vset["fusion"], window=vset["k"])
+        rankings[text] = [(str(products[i]["id"]), score) for i, score in order]
         bucket["products"] = None
     return rankings[text]
 
@@ -284,8 +288,17 @@ def _ranker(strategy: dict):
     """For nDCG: only ids and ranks, which is all the score reads. A routed query is ranked by the strategy it was routed to."""
     key = _fingerprint(strategy)  # once per strategy, not once per query
     keys: dict[str, str] = {}
+    pending = {"prefetch": bool(vector_weight(strategy))}
 
     def rank(text: str) -> list[dict]:
+        if pending["prefetch"]:
+            # Embed every judged search for this strategy in one batch before the first one is ranked.
+            pending["prefetch"] = False
+            from melody import vectors
+
+            if vectors.available():
+                texts = [routed(i.get("search_query") or i["query"])[1] for i in _queries_through_api(strategy["id"], strategy)]
+                vectors.prefetch(texts + [routed(text)[1]], vector_settings(strategy)["model"])
         sid, plain = routed(text)
         target, target_key = strategy, key
         if sid and sid != strategy["id"]:

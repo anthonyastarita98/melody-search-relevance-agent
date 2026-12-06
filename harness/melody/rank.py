@@ -121,40 +121,107 @@ def _minmax(values: dict[str, float]) -> dict[str, float]:
     return {k: (v - low) / (high - low) for k, v in values.items()}
 
 
-def hybrid(ranked: list[dict], vector: dict[str, float], weight: float) -> list[dict]:
-    """Blend the word score with the vector leg, like Elasticsearch's linear retriever with minmax normalization:
-    (1 - weight) * words + weight * meaning, each scaled to 0..1 over the documents that leg returned.
-    A weight of 1 is vector search alone."""
+def _hybrid_scores(ids: list[str], scores: list[float], vector: dict[str, float], weight: float) -> list[float]:
+    """Linear fusion with minmax scaling over the documents each leg returned. Same math as hybrid()."""
     weight = max(0.0, min(1.0, float(weight)))
-    words = _minmax({str(r["id"]): r["score"] for r in ranked if r["score"] > 0})
+    words = _minmax({doc: score for doc, score in zip(ids, scores) if score > 0})
     meaning = _minmax(vector)
     out = []
-    for row in ranked:
-        doc = str(row["id"])
+    for doc in ids:
         score = (1 - weight) * words.get(doc, 0.0) + weight * meaning.get(doc, 0.0)
         # A document the vector leg returned still counts as a match, even with a 0 after scaling.
         if doc in vector and score <= 0:
             score = 1e-4
-        out.append({**row, "score": round(score, 4)})
+        out.append(round(score, 4))
     return out
+
+
+def hybrid(ranked: list[dict], vector: dict[str, float], weight: float) -> list[dict]:
+    """Blend the word score with the vector leg, like Elasticsearch's linear retriever with minmax normalization:
+    (1 - weight) * words + weight * meaning, each scaled to 0..1 over the documents that leg returned.
+    A weight of 1 is vector search alone."""
+    fused = _hybrid_scores([str(r["id"]) for r in ranked], [r["score"] for r in ranked], vector, weight)
+    return [{**row, "score": score} for row, score in zip(ranked, fused)]
 
 
 RRF_RANK_CONSTANT = 60
 
 
-def rrf(ranked: list[dict], vector: dict[str, float], window: int) -> list[dict]:
-    """Reciprocal rank fusion, like Elasticsearch's rrf retriever: 1 / (60 + rank) from each leg, summed. Scores are
-    ignored, only ranks count, so there is no weight to tune. Each leg contributes its top `window` documents."""
-    words = [str(r["id"]) for r in sorted(ranked, key=lambda r: (-r["score"], str(r["id"]))) if r["score"] > 0][:window]
+def _rrf_scores(ids: list[str], scores: list[float], vector: dict[str, float], window: int) -> list[float]:
+    words = [doc for doc, score in sorted(zip(ids, scores), key=lambda pair: (-pair[1], pair[0])) if score > 0][:window]
     meaning = sorted(vector, key=lambda d: -vector[d])[:window]
     fused: dict[str, float] = {}
     for leg in (words, meaning):
         for n, doc in enumerate(leg, start=1):
             fused[doc] = fused.get(doc, 0.0) + 1.0 / (RRF_RANK_CONSTANT + n)
-    return [{**row, "score": round(fused.get(str(row["id"]), 0.0), 6)} for row in ranked]
+    return [round(fused.get(doc, 0.0), 6) for doc in ids]
 
 
-def score_products(query: str, products: list[dict], weights: dict[str, float], exact_fields: list[str] | None = None, stats: dict | None = None, title_field: str = "title", analysis: dict | None = None, vector: dict[str, float] | None = None, vector_weight: float = 0.0, fusion: str = "linear", window: int = 50) -> list[dict]:
+def rrf(ranked: list[dict], vector: dict[str, float], window: int) -> list[dict]:
+    """Reciprocal rank fusion, like Elasticsearch's rrf retriever: 1 / (60 + rank) from each leg, summed. Scores are
+    ignored, only ranks count, so there is no weight to tune. Each leg contributes its top `window` documents."""
+    fused = _rrf_scores([str(r["id"]) for r in ranked], [r["score"] for r in ranked], vector, window)
+    return [{**row, "score": score} for row, score in zip(ranked, fused)]
+
+
+# Inverted indexes, built once per indexed field: term -> (document positions, term counts), plus each document's
+# BM25 length norm. A search then touches only the documents that contain one of its words.
+_POSTINGS: dict[int, tuple] = {}
+_LOWERED: dict[tuple, tuple] = {}
+_FUZZY: dict[tuple, list[str]] = {}
+K1, B = 1.2, 0.75
+
+
+def _postings(docs: list[list[str]], avgdl: float):
+    import numpy as np
+
+    hit = _POSTINGS.get(id(docs))
+    if hit is not None and hit[0] is docs:
+        return hit[1], hit[2]
+    gather: dict[str, tuple[list[int], list[int]]] = {}
+    for i, doc in enumerate(docs):
+        for term, tf in Counter(doc).items():
+            slot = gather.get(term)
+            if slot is None:
+                slot = gather[term] = ([], [])
+            slot[0].append(i)
+            slot[1].append(tf)
+    postings = {t: (np.array(ix, dtype=np.int64), np.array(tf, dtype=np.float64)) for t, (ix, tf) in gather.items()}
+    lengths = np.array([len(d) for d in docs], dtype=np.float64)
+    norms = K1 * (1 - B + B * lengths / (avgdl or 1))
+    if len(_POSTINGS) > 96:
+        _POSTINGS.clear()
+    _POSTINGS[id(docs)] = (docs, postings, norms)
+    return postings, norms
+
+
+def _lowered(products: list[dict], field: str) -> list[str]:
+    """Each document's value in one field, lowercased once."""
+    key = (id(products), field)
+    hit = _LOWERED.get(key)
+    if hit is not None and hit[0] is products:
+        return hit[1]
+    values = [str(p.get(field) or "").strip().lower() for p in products]
+    if len(_LOWERED) > 96:
+        _LOWERED.clear()
+    _LOWERED[key] = (products, values)
+    return values
+
+
+def _fuzzy_cached(query_tokens: list[str], dfs: dict) -> list[str]:
+    key = (id(dfs), tuple(query_tokens))
+    if key not in _FUZZY:
+        if len(_FUZZY) > 20000:
+            _FUZZY.clear()
+        _FUZZY[key] = fuzzy_terms(query_tokens, dfs)
+    return _FUZZY[key]
+
+
+def ranked_indices(query: str, products: list[dict], weights: dict[str, float], exact_fields: list[str] | None = None, stats: dict | None = None, title_field: str = "title", analysis: dict | None = None, vector: dict[str, float] | None = None, vector_weight: float = 0.0, fusion: str = "linear", window: int = 50) -> list[tuple[int, float]]:
+    """Every document as (position in products, score), best first. The same scores as scoring each document in turn,
+    computed through inverted indexes."""
+    import numpy as np
+
     exact_fields = exact_fields or []
     analysis = analysis or {}
     query_tokens = tokens(query)
@@ -164,29 +231,44 @@ def score_products(query: str, products: list[dict], weights: dict[str, float], 
     field_query = {field: tokens(query, analysis.get(field, ())) for field in weights}
     for field, options in analysis.items():
         if "fuzzy" in options and field in stats and field in field_query:
-            field_query[field] = fuzzy_terms(field_query[field], stats[field][1])
-    raw = query.lower()
-    ranked = []
-    for i, product in enumerate(products):
-        score = 0.0
-        for field, weight in weights.items():
-            if not weight or field not in stats:
+            field_query[field] = _fuzzy_cached(field_query[field], stats[field][1])
+    scores = np.zeros(len(products))
+    for field, weight in weights.items():
+        if not weight or field not in stats:
+            continue
+        docs, dfs, avgdl, n_docs = stats[field]
+        postings, norms = _postings(docs, avgdl)
+        field_scores = np.zeros(len(products))
+        for term in field_query[field]:  # a repeated query word counts again, as before
+            hit = postings.get(term)
+            if hit is None:
                 continue
-            docs, dfs, avgdl, n_docs = stats[field]
-            score += weight * _bm25(field_query[field], docs[i], avgdl, dfs, n_docs)
-        for field in exact_fields:
-            value = (product.get(field) or "").strip().lower()
+            idx, tf = hit
+            df = dfs.get(term, 0)
+            idf = math.log(1 + (n_docs - df + 0.5) / (df + 0.5))
+            field_scores[idx] += idf * (tf * (K1 + 1)) / (tf + norms[idx])
+        scores += weight * field_scores
+    raw = query.lower()
+    for field in exact_fields:
+        for i, value in enumerate(_lowered(products, field)):
             if value and value in raw:
-                score += 2.5
-        title = str(product.get(title_field) or "").lower()
-        if len(query_tokens) >= 2 and raw in title:
-            score += 1.5
-        ranked.append({**product, "score": round(score, 4)})
+                scores[i] += 2.5
+    if len(query_tokens) >= 2:
+        for i, title in enumerate(_lowered(products, title_field)):
+            if raw in title:
+                scores[i] += 1.5
+    values = [round(v, 4) for v in scores.tolist()]
     if vector_weight and vector is not None:
-        ranked = rrf(ranked, vector, window) if fusion == "rrf" else hybrid(ranked, vector, vector_weight)
-    ranked.sort(key=lambda row: (-row["score"], row["id"]))
-    for rank, row in enumerate(ranked, start=1):
-        row["rank"] = rank
+        ids = [str(p["id"]) for p in products]
+        values = _rrf_scores(ids, values, vector, window) if fusion == "rrf" else _hybrid_scores(ids, values, vector, vector_weight)
+    order = sorted(range(len(products)), key=lambda i: (-values[i], products[i]["id"]))
+    return [(i, values[i]) for i in order]
+
+
+def score_products(query: str, products: list[dict], weights: dict[str, float], exact_fields: list[str] | None = None, stats: dict | None = None, title_field: str = "title", analysis: dict | None = None, vector: dict[str, float] | None = None, vector_weight: float = 0.0, fusion: str = "linear", window: int = 50) -> list[dict]:
+    ranked = []
+    for rank, (i, score) in enumerate(ranked_indices(query, products, weights, exact_fields, stats, title_field, analysis, vector, vector_weight, fusion, window), start=1):
+        ranked.append({**products[i], "score": score, "rank": rank})
     return ranked
 
 

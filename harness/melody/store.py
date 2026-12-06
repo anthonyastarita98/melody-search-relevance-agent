@@ -156,6 +156,11 @@ def _default() -> dict:
     }
 
 
+_DEFAULT_KEYS = ("use_case", "artifacts", "categories", "strategies", "spend", "judge", "facet_field", "facet_fields",
+                 "chat_history", "documentation", "judgments", "runs")
+_SCHEMA_CACHE: dict = {}
+
+
 def load() -> dict:
     path = workspace_file()
     if not path.exists():
@@ -163,9 +168,11 @@ def load() -> dict:
         save(data)
         return data
     data = json.loads(path.read_text())
-    base = _default()
-    for key, value in base.items():
-        data.setdefault(key, value)
+    # Building the defaults reads the dataset, so only do it when a key is actually missing.
+    if any(key not in data for key in _DEFAULT_KEYS):
+        base = _default()
+        for key, value in base.items():
+            data.setdefault(key, value)
     for slot in SLOTS:
         data["artifacts"].setdefault(slot, {"value": ""})
     data.pop("active_strategy_id", None)
@@ -1156,10 +1163,21 @@ def get_document_schema() -> dict:
     from melody.example import load_example
     from melody.schema import infer_schema, normalize_schema
 
+    # Read on every search; cached until the workspace file changes.
+    path = workspace_file()
+    try:
+        stamp = (str(path), path.stat().st_mtime_ns, path.stat().st_size)
+    except OSError:
+        stamp = None
+    if stamp and _SCHEMA_CACHE.get("stamp") == stamp:
+        return dict(_SCHEMA_CACHE["schema"])
     data = load()
     saved = data.get("document_schema")
     if isinstance(saved, dict) and saved.get("text"):
-        return normalize_schema(saved, saved)
+        schema = normalize_schema(saved, saved)
+        if stamp:
+            _SCHEMA_CACHE.update(stamp=stamp, schema=schema)
+        return dict(schema)
     inferred = infer_schema(load_example()["products"])
     data["document_schema"] = inferred
     save(data)

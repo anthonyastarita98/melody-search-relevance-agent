@@ -27,6 +27,7 @@ KNOWN_MODELS = {
 }
 _DOCS: dict[str, tuple[list[str], object]] = {}
 _QUERIES: dict[tuple, object] = {}
+_BY_LIST: dict[tuple, tuple] = {}
 
 
 def models() -> list[str]:
@@ -99,10 +100,16 @@ def document_vectors(products: list[dict], schema: dict, fields: list[str] | Non
     import numpy as np
 
     model = model or MODEL_NAME
+    # The same document list is searched many times; remember its matrix by identity, so the text is built once.
+    memo_key = (id(products), tuple(fields or ()), model, tuple(schema.get("text") or ()), schema.get("title"))
+    memo = _BY_LIST.get(memo_key)
+    if memo is not None and memo[0] is products:
+        return memo[1]
     texts = [document_text(p, schema, fields) for p in products]
     ids = [str(p["id"]) for p in products]
     key = hashlib.sha1((model + "\n" + "\n".join(i + "\t" + t for i, t in zip(ids, texts))).encode()).hexdigest()[:16]
     if key in _DOCS:
+        _BY_LIST[memo_key] = (products, _DOCS[key])
         return _DOCS[key]
     path = _vector_dir() / f"{model}-{key}.npy"
     if path.exists():
@@ -111,6 +118,9 @@ def document_vectors(products: list[dict], schema: dict, fields: list[str] | Non
         matrix = _model(model).encode(texts, batch_size=32, normalize_embeddings=True, show_progress_bar=False).astype("float32")
         np.save(path, matrix)
     _DOCS[key] = (ids, matrix)
+    if len(_BY_LIST) > 32:
+        _BY_LIST.clear()
+    _BY_LIST[memo_key] = (products, _DOCS[key])
     return _DOCS[key]
 
 
@@ -123,6 +133,17 @@ def query_vector(text: str, model: str | None = None):
             _QUERIES.clear()
         _QUERIES[(model, text)] = vec
     return vec
+
+
+def prefetch(texts: list[str], model: str | None = None) -> None:
+    """Embed many searches in batches, which is far faster than one at a time."""
+    model = model or MODEL_NAME
+    todo = list(dict.fromkeys(t for t in texts if t and t.strip() and (model, t) not in _QUERIES))
+    if not todo:
+        return
+    matrix = _model(model).encode(todo, batch_size=64, normalize_embeddings=True, show_progress_bar=False).astype("float32")
+    for text, vec in zip(todo, matrix):
+        _QUERIES[(model, text)] = vec
 
 
 def nearest(text: str, products: list[dict], schema: dict, k: int = VECTOR_K, fields: list[str] | None = None, model: str | None = None) -> dict[str, float]:
