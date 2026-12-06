@@ -213,3 +213,10 @@ Total model spend for the session: about $0.17.
   - "Why did #3 rank that first?" was answered from the comparison.
   - LLM rewriting on top was flagged as unreliable until judged (625 unjudged).
 - **Prompt tests**: 32 cases, 29 of 32 on the first run. Two failures were a test regex and the "#10 #9 +" naming, both fixed and now 3 of 3. The pronoun rule is still flaky (2 of 3).
+
+## Round 10 (2026-12-06): DBpedia-Entity v2 replaces the gaming sample
+
+- New sample "Encyclopedia entity search": DBpedia-Entity v2, with 120 searches in four types (named entities, keyword topics, lists of things, natural questions). The searches use 2,852 Wikipedia entities: up to 14 graded-relevant and 4 judged-not-relevant per search, plus 1,100 random ones. DBpedia grades 2/1/0 become 3/2/1.
+- The 1.8 GB corpus was streamed once and filtered, never stored.
+- First chat: natural questions is weakest (0.457 on #1). For "Give me all Argentine films", the top hit is a list article instead of the films, which is the list rule in this sample's use case.
+- Performance "How to read this" now explains points: discounted gain received in the top 10, over what the best order of the graded documents would earn.
