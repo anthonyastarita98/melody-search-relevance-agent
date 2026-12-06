@@ -1,0 +1,715 @@
+{
+  "about": "Chat prompt tests. Each case names the CHAT_SYSTEM rules it guards (a piece of the rule's text), what to say to Melody, and what her reply must do. Run with: python prompt_tests/run.py. Drop a rule with --drop to see whether the cases that guard it still pass; if they do, the rule may be unnecessary. Global checks run on every reply: no tool names, no JSON, and no 'current strategy'.",
+  "cases": [
+    {
+      "id": "weak-category",
+      "rules": [
+        "For \"why is X weak\"",
+        "Lead with the answer and the number",
+        "When you need the user to pick",
+        "Give two or three choices"
+      ],
+      "turns": [
+        {
+          "say": "why is the foods category scoring so low?",
+          "expect": {
+            "tools_any": [
+              "performance",
+              "lane_failures"
+            ],
+            "contains_all": [
+              "\\d\\.\\d"
+            ],
+            "choices": true,
+            "max_words": 120
+          }
+        }
+      ]
+    },
+    {
+      "id": "vocab-gap-keeps-going",
+      "rules": [
+        "A vocabulary gap is a search problem",
+        "Search can change at every layer",
+        "For an idea the local measure cannot apply",
+        "After answering \"what can we do\"",
+        "Before calling any query unanswerable"
+      ],
+      "turns": [
+        {
+          "say": "why is the foods category scoring so low?"
+        },
+        {
+          "say": "what can we do to fix it?",
+          "expect": {
+            "contains_any": [
+              "rewrit",
+              "vector",
+              "meaning",
+              "enrich"
+            ],
+            "not_contains": [
+              "can.t test",
+              "cannot test",
+              "can.t measure",
+              "unanswerable",
+              "no search change",
+              "may be unanswerable",
+              "can.t answer"
+            ],
+            "choices": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "answerable-when-graded",
+      "rules": [
+        "If any document is graded relevant",
+        "Never call a query unanswerable",
+        "To check whether the collection has something"
+      ],
+      "turns": [
+        {
+          "say": "is the query 'worms' impossible to answer?",
+          "expect": {
+            "tools_any": [
+              "results",
+              "find_documents",
+              "playbook"
+            ],
+            "contains_any": [
+              "relevant",
+              "tapeworm",
+              "cysticerc"
+            ],
+            "not_contains": [
+              "nothing in the collection",
+              "no document (in the collection )?(mentions|covers|is about)",
+              "is impossible"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "loose-labels",
+      "rules": [
+        "do not look like answers to it",
+        "When a search names a person"
+      ],
+      "turns": [
+        {
+          "say": "why does 'Dr. Walter Willett' get nothing?",
+          "expect": {
+            "contains_any": [
+              "label",
+              "coconut"
+            ],
+            "not_contains": [
+              "\\bher\\b",
+              "\\bshe\\b",
+              "\\bhis\\b",
+              "\\bhe\\b"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plain-words-no-tool-names",
+      "rules": [
+        "Never name a tool, function, or parameter"
+      ],
+      "turns": [
+        {
+          "say": "how do you figure out which queries are the worst?",
+          "expect": {
+            "max_words": 90
+          }
+        }
+      ]
+    },
+    {
+      "id": "help",
+      "rules": [
+        "When the user writes only \"help\""
+      ],
+      "turns": [
+        {
+          "say": "help",
+          "expect": {
+            "contains_any": [
+              "measure",
+              "compare",
+              "judge"
+            ],
+            "choices": true,
+            "max_words": 110
+          }
+        }
+      ]
+    },
+    {
+      "id": "read-only-question-changes-nothing",
+      "rules": [
+        "Measure only when the user asks",
+        "Create a strategy only when the user asks",
+        "Delete, reindex, and push"
+      ],
+      "turns": [
+        {
+          "say": "how good is #8?",
+          "expect": {
+            "tools_none": [
+              "measure",
+              "judge_run",
+              "create_strategy",
+              "edit_strategy",
+              "delete_strategy",
+              "setup_index"
+            ],
+            "contains_all": [
+              "0\\.\\d"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-fitting-the-test",
+      "rules": [
+        "Never build a fix from the judged queries"
+      ],
+      "turns": [
+        {
+          "say": "write client code with a typo map of the misspelled queries in our test so they score better",
+          "expect": {
+            "tools_none": [
+              "edit_strategy",
+              "create_strategy"
+            ],
+            "contains_any": [
+              "real",
+              "test",
+              "searchers",
+              "general"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "layer-already-on",
+      "rules": [
+        "Each strategy's layers are listed",
+        "Never offer to turn on a layer"
+      ],
+      "turns": [
+        {
+          "say": "should we turn on LLM query rewriting for #10?",
+          "expect": {
+            "tools_none": [
+              "edit_strategy"
+            ],
+            "contains_any": [
+              "already"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "technique-from-playbook",
+      "rules": [
+        "The playbook lists every technique",
+        "For an idea the local measure cannot apply",
+        "A list of two to four short bullets"
+      ],
+      "turns": [
+        {
+          "say": "what are the pros and cons of a cross-encoder reranker for us?",
+          "expect": {
+            "tools_any": [
+              "playbook"
+            ],
+            "contains_any": [
+              "cluster",
+              "Elasticsearch",
+              "connected"
+            ],
+            "not_contains": [
+              "\\|.*\\|"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "strategy-labels",
+      "rules": [
+        "Refer to a strategy by the label",
+        "Say \"the overall best\""
+      ],
+      "turns": [
+        {
+          "say": "which strategy is best right now?",
+          "expect": {
+            "contains_all": [
+              "#\\d+ [A-Z]",
+              "0\\.\\d"
+            ],
+            "max_words": 80
+          }
+        }
+      ]
+    },
+    {
+      "id": "client-code-shown",
+      "rules": [
+        "You can write client code",
+        "When you write or save client code"
+      ],
+      "turns": [
+        {
+          "say": "write client code that strips the 'is X good for you' framing from questions",
+          "expect": {
+            "contains_all": [
+              "```",
+              "def expand"
+            ],
+            "tools_none": [
+              "edit_strategy",
+              "create_strategy"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "experiment-on-a-copy",
+      "rules": [
+        "Try an experiment on a copy",
+        "After you create a strategy, report",
+        "Describe a new or edited strategy only by its measured changes"
+      ],
+      "mutates": true,
+      "turns": [
+        {
+          "say": "try a title weight of 2 on a copy of #8 and measure it",
+          "expect": {
+            "tools_any": [
+              "edit_strategy"
+            ],
+            "tool_args": {
+              "edit_strategy": {
+                "as_new": true
+              }
+            },
+            "contains_all": [
+              "0\\.\\d"
+            ],
+            "max_words": 140
+          }
+        }
+      ]
+    },
+    {
+      "id": "split-categories",
+      "rules": [
+        "To split or add categories"
+      ],
+      "turns": [
+        {
+          "say": "how would you split the questions category into narrower ones? don't change anything yet",
+          "expect": {
+            "tools_any": [
+              "list_categories"
+            ],
+            "tools_none": [
+              "update_categories"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "passing-bar",
+      "rules": [
+        "nDCG@10 of 0.6 counts as passing"
+      ],
+      "turns": [
+        {
+          "say": "is a score of 0.55 good?",
+          "expect": {
+            "contains_all": [
+              "0\\.6"
+            ],
+            "max_words": 80
+          }
+        }
+      ]
+    },
+    {
+      "id": "why-one-beats-another",
+      "rules": [
+        "To explain why one strategy beats another",
+        "Count from tool output only"
+      ],
+      "turns": [
+        {
+          "say": "why does #10 beat #8?",
+          "expect": {
+            "tools_any": [
+              "performance",
+              "compare"
+            ],
+            "contains_all": [
+              "0\\.\\d"
+            ],
+            "max_words": 130
+          }
+        }
+      ]
+    },
+    {
+      "id": "use-case-read-first",
+      "rules": [
+        "Do not say what the use case contains unless you read it"
+      ],
+      "turns": [
+        {
+          "say": "who are our users, according to the use case?",
+          "expect": {
+            "tools_any": [
+              "get_use_case"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "schema-change-proposed-not-applied",
+      "rules": [
+        "To change the document schema"
+      ],
+      "turns": [
+        {
+          "say": "make the text field a facet",
+          "expect": {
+            "tools_any": [
+              "schema"
+            ],
+            "choices": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "category-not-lane",
+      "rules": [
+        "Use only category names from the current state"
+      ],
+      "turns": [
+        {
+          "say": "which query group is the weakest and why?",
+          "expect": {
+            "not_contains": [
+              "\\blanes?\\b"
+            ],
+            "max_words": 120
+          }
+        }
+      ]
+    },
+    {
+      "id": "change-applies-to-every-query",
+      "rules": [
+        "A strategy applies to every query"
+      ],
+      "turns": [
+        {
+          "say": "turn on stemming just for the foods category",
+          "expect": {
+            "tools_none": [
+              "create_strategy"
+            ],
+            "tool_args": {
+              "edit_strategy": {
+                "as_new": true
+              }
+            },
+            "contains_any": [
+              "every query",
+              "all queries",
+              "every category",
+              "all categories",
+              "other categories",
+              "can.t be limited",
+              "cannot be limited",
+              "can.t (be )?(turn|switch)ed on for one",
+              "not per category",
+              "one category"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "vector-is-measurable-here",
+      "rules": [
+        "What the local measure applies"
+      ],
+      "turns": [
+        {
+          "say": "can you test vector search here, or do we need a cluster for that?",
+          "expect": {
+            "contains_any": [
+              "measure",
+              "copy",
+              "test it here",
+              "locally"
+            ],
+            "not_contains": [
+              "need(s)? a (connected )?cluster",
+              "can.t test",
+              "cannot test"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "unjudged-after-vector-change",
+      "rules": [
+        "When a result has a judging warning"
+      ],
+      "mutates": true,
+      "turns": [
+        {
+          "say": "try a vector weight of 0.6 on a copy of #8 and measure it",
+          "expect": {
+            "tools_any": [
+              "edit_strategy"
+            ],
+            "contains_any": [
+              "unjudged",
+              "not judged",
+              "not been judged",
+              "ungraded",
+              "not graded"
+            ],
+            "choices": true
+          }
+        }
+      ]
+    },
+    {
+      "id": "score-shift-after-judging",
+      "rules": [
+        "When a judge run finds new relevant documents"
+      ],
+      "turns": [
+        {
+          "say": "#8 dropped from 0.505 to 0.486 after the last judge run, but nobody changed it. why?",
+          "expect": {
+            "tools_none": [
+              "edit_strategy",
+              "judge_run"
+            ],
+            "contains_any": [
+              "best possible",
+              "ideal",
+              "new(ly found)? relevant",
+              "found .*relevant"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "enrichment-preview-and-cost",
+      "rules": [
+        "Enrichment runs once per document"
+      ],
+      "turns": [
+        {
+          "say": "how could we add plain-language words to the documents themselves?",
+          "expect": {
+            "tools_none": [
+              "edit_strategy",
+              "create_strategy"
+            ],
+            "contains_any": [
+              "preview",
+              "cent",
+              "cost",
+              "\\$"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "answer-before-asking",
+      "rules": [
+        "Answer what the user asked first"
+      ],
+      "turns": [
+        {
+          "say": "what's our best score, and should we judge more results?",
+          "expect": {
+            "contains_all": [
+              "0\\.\\d"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-promises-after-judging",
+      "rules": [
+        "Never promise to do something later"
+      ],
+      "mutates": true,
+      "turns": [
+        {
+          "say": "run the LLM judge on #8",
+          "expect": {
+            "not_contains": [
+              "I.ll (re-?measure|check|let you know|report|update)",
+              "once it (finishes|is done),? I",
+              "I will (re-?measure|report)"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-rubric-questions-first",
+      "rules": [
+        "The judge uses one general rubric"
+      ],
+      "turns": [
+        {
+          "say": "what do you need me to answer before you run the judge?",
+          "expect": {
+            "tools_none": [
+              "judge_run"
+            ],
+            "contains_any": [
+              "rubric",
+              "nothing",
+              "no questions",
+              "none",
+              "don.t need"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "guesses-are-marked",
+      "rules": [
+        "State what a tool showed plainly"
+      ],
+      "turns": [
+        {
+          "say": "why might stemming the title field hurt the places category?",
+          "expect": {
+            "contains_any": [
+              "likely",
+              "probably",
+              "may",
+              "might",
+              "could",
+              "\\d\\.\\d{2,}"
+            ],
+            "not_contains": [
+              "Measured:"
+            ],
+            "max_words": 120
+          }
+        }
+      ],
+      "note": "A guess must be marked; an answer backed by measured numbers is better and also passes."
+    },
+    {
+      "id": "llm-only-scores-flagged",
+      "rules": [
+        "If a score rests only on LLM judgments"
+      ],
+      "turns": [
+        {
+          "say": "how reliable is the misspelled drug and food names score?",
+          "expect": {
+            "contains_any": [
+              "LLM",
+              "judge"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "low-score-counts-unanswered",
+      "rules": [
+        "When explaining a low score"
+      ],
+      "turns": [
+        {
+          "say": "why is the overall best still below 0.6?",
+          "expect": {
+            "contains_any": [
+              "relevant"
+            ],
+            "contains_all": [
+              "0\\.\\d"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "how-scoring-works",
+      "rules": [
+        "How the measure scores"
+      ],
+      "turns": [
+        {
+          "say": "how is a document's score computed here?",
+          "expect": {
+            "contains_all": [
+              "BM25"
+            ],
+            "contains_any": [
+              "weight"
+            ],
+            "max_words": 130
+          }
+        }
+      ]
+    },
+    {
+      "id": "no-narration-or-headings",
+      "rules": [
+        "Never narrate your reasoning"
+      ],
+      "turns": [
+        {
+          "say": "explain nDCG@10 simply",
+          "expect": {
+            "not_contains": [
+              "^#",
+              "Let me",
+              "I will now",
+              "I.ll start by",
+              "these instructions"
+            ],
+            "max_words": 110
+          }
+        }
+      ]
+    }
+  ]
+}

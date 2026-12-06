@@ -1,0 +1,290 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Melody</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="/static/styles.css?v=51" />
+</head>
+<body data-page="home">
+  <aside class="side">
+    <button type="button" id="side-collapse" class="side-collapse" aria-expanded="true" aria-label="Collapse menu">‹</button>
+    <button type="button" id="side-mark" class="side-mark" aria-label="Expand menu">
+      <span>M</span>
+      <svg viewBox="0 0 14 22" aria-hidden="true"><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/></svg>
+    </button>
+    <div class="brand">
+      <div class="wordmark">Melody</div>
+      <div class="staff-bar" aria-label="for search tuning">
+        <svg class="clef" viewBox="6 8 78 128" aria-hidden="true"><text x="44" y="124" text-anchor="middle" font-size="148" font-family="'Times New Roman', 'Apple Symbols', 'Noto Music', serif" fill="currentColor">𝄞</text></svg>
+        <svg class="staff-score" viewBox="0 0 220 36" aria-hidden="true">
+          <defs>
+            <mask id="staff-knockout" maskUnits="userSpaceOnUse">
+              <rect x="-20" y="-8" width="400" height="52" fill="#fff"/>
+              <text class="staff-glyph" x="110" y="18" text-anchor="middle" dominant-baseline="central" fill="#000" stroke="#000" stroke-width="0.8">for search tuning</text>
+            </mask>
+          </defs>
+          <g mask="url(#staff-knockout)" stroke="#fff" stroke-width="1.15">
+            <line x1="0" y1="2.5" x2="220" y2="2.5"/>
+            <line x1="0" y1="10.5" x2="220" y2="10.5"/>
+            <line x1="0" y1="26.5" x2="220" y2="26.5"/>
+            <line x1="0" y1="34.5" x2="220" y2="34.5"/>
+          </g>
+          <text class="staff-glyph" x="110" y="18" text-anchor="middle" dominant-baseline="central" fill="#fff">for search tuning</text>
+        </svg>
+        <span class="staff-notes" aria-hidden="true">
+          <svg viewBox="0 0 14 22"><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/></svg>
+          <svg viewBox="0 0 14 22"><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/></svg>
+        </span>
+      </div>
+    </div>
+    <nav>
+      <button type="button" data-view="home" class="nav on">Home</button>
+      <button type="button" data-view="usecase" class="nav">Use case</button>
+      <button type="button" data-view="artifacts" class="nav">Artifacts</button>
+      <button type="button" data-view="categories" class="nav">Categories</button>
+      <button type="button" data-view="performance" class="nav">Performance</button>
+      <button type="button" data-view="judging" class="nav">Judging</button>
+      <button type="button" data-view="compare" class="nav">Compare</button>
+      <button type="button" data-view="architecture" class="nav">Architecture</button>
+      <button type="button" data-view="shipping" class="nav">Shipping</button>
+    </nav>
+  </aside>
+
+  <div class="shell">
+    <header class="top">
+      <div>
+        <h1 id="page-title">Home</h1>
+        <p id="page-sub" class="hint">Past relevancy tests and the rest of the engagement.</p>
+      </div>
+      <div class="current-strategy">
+        <span>Team</span>
+        <strong id="team-name">This computer</strong>
+      </div>
+    </header>
+    <div class="stage">
+      <main class="canvas">
+        <section id="home" class="view">
+          <form id="new-team" class="new-team hidden">
+            <h2>Add a search team</h2>
+            <p class="hint">Each team gets its own workspace. The new login cannot see this one.</p>
+            <label>Team name <input id="team-label" autocomplete="organization" /></label>
+            <label>Username <input id="team-user" autocomplete="off" /></label>
+            <label>Password <input id="team-pass" type="password" autocomplete="new-password" /></label>
+            <button class="primary" type="submit">Create team</button>
+          </form>
+          <div class="cards" id="home-links"></div>
+          <h2>Available strategies</h2>
+          <div id="home-strategies"></div>
+          <h2>Past relevancy tests</h2>
+          <div id="home-runs"></div>
+        </section>
+
+        <section id="usecase" class="view hidden">
+          <div class="panel-block dataset-block">
+            <h2>Dataset</h2>
+            <p class="hint">The documents and judged queries Melody measures. Each dataset keeps its own use case, strategies, grades, and chats, so switching loses nothing.</p>
+            <div class="row-actions">
+              <select id="dataset-pick" aria-label="Dataset"></select>
+              <button type="button" id="dataset-switch" class="ghost">Switch</button>
+              <span id="dataset-info" class="hint"></span>
+            </div>
+          </div>
+          <form id="use-form">
+            <div class="field">
+              <label for="uc-company">Who are you?/What is your company?</label>
+              <p class="hint">For example: an online shoe store, a hospital's policy library, or a law firm searching case law.</p>
+              <textarea id="uc-company" name="Who are you?/What is your company?" rows="3" required></textarea>
+            </div>
+            <div class="field">
+              <label for="uc-profile">Primary User Profile</label>
+              <p class="hint">Who searches, and how? Shoppers, lawyers, patients, engineers? This sets the vocabulary, the query shapes, and the intent to expect.</p>
+              <textarea id="uc-profile" name="Primary User Profile" rows="4" required></textarea>
+            </div>
+            <div class="field">
+              <label for="uc-nonneg">Non-negotiables/Unique query behaviors</label>
+              <p class="hint">For example: documents tagged “preferred” must rank higher, or Japanese queries must work.</p>
+              <textarea id="uc-nonneg" name="Non-negotiables/Unique query behaviors" rows="4"></textarea>
+            </div>
+            <div class="field">
+              <label for="uc-docs">Variety of Documents</label>
+              <p class="hint">Are some documents long articles and others short posts?</p>
+              <textarea id="uc-docs" name="Variety of Documents" rows="3" required></textarea>
+            </div>
+            <div class="field">
+              <label for="uc-intent">Intent Profiles (different users, different use cases)</label>
+              <p class="hint">Sometimes people want one exact document; other times, everything on a topic.</p>
+              <textarea id="uc-intent" name="Intent Profiles (different users, different use cases)" rows="3" required></textarea>
+            </div>
+            <button class="primary" type="submit">Save use case</button>
+          </form>
+        </section>
+
+        <section id="artifacts" class="view hidden">
+          <p class="hint">A local checkout path, or owner/repo. Each strategy has a search folder and an ingest folder. Ingest can stay plain, use your own pipeline, or hold a pipeline Melody installs. Adding a strategy commits that folder. Deleting a strategy removes it. Pull brings the repo onto this machine. Drop a .zip on a slot if you want Melody to unpack it here.</p>
+          <button type="button" id="pull-library" class="ghost">Pull strategy library</button>
+          <form id="artifact-form"></form>
+          <fieldset>
+            <legend>Cluster</legend>
+            <p class="hint">Leave the key blank to use the sandbox key saved on this machine.</p>
+            <label>Elasticsearch URL <input name="cluster_url" id="cluster_url" /></label>
+            <label>API key <input name="cluster_key" id="cluster_key" type="password" autocomplete="off" /></label>
+            <label>Index <input name="cluster_index" id="cluster_index" /></label>
+            <button type="button" id="test-cluster" class="ghost">Test connection</button>
+          </fieldset>
+        </section>
+
+        <section id="categories" class="view hidden">
+          <div id="category-editor"></div>
+          <button type="button" id="add-category" class="ghost">Add category</button>
+          <button type="button" id="save-categories" class="primary">Save categories</button>
+        </section>
+
+        <section id="performance" class="view hidden">
+          <div id="perf"></div>
+        </section>
+
+        <section id="judging" class="view hidden">
+          <div class="panel-block">
+            <h2>Rubric</h2>
+            <p class="hint">One rubric for every category. The judge reads it before grading each result. Write it the way you would explain it to a new teammate.</p>
+            <textarea id="general-rubric" rows="6" aria-label="General rubric"></textarea>
+            <div class="row-actions">
+              <button type="button" id="save-rubric" class="primary">Save rubric</button>
+              <button type="button" id="reset-rubric" class="ghost">Use the default</button>
+              <span id="rubric-state" class="hint"></span>
+            </div>
+            <p id="regrade-row" class="regrade hidden"><span id="regrade-text"></span> <button type="button" id="regrade" class="ghost">Regrade with this rubric</button></p>
+            <div id="judging-clarify"></div>
+            <details class="note" data-note="judge-notes" id="category-notes-box">
+              <summary><strong>Category notes</strong> <span id="category-notes-count"></span></summary>
+              <div class="note-body">
+                <p>Add a note when one category needs a rule the general rubric doesn't cover. Your answers to rubric clarifications are saved here too.</p>
+                <div id="category-notes"></div>
+                <div class="row-actions">
+                  <select id="note-category" aria-label="Category for a new note"></select>
+                  <button type="button" id="add-note" class="ghost">Add a note</button>
+                </div>
+              </div>
+            </details>
+          </div>
+          <div class="panel-block">
+            <h2>Run the judge</h2>
+            <div class="judge-bar">
+              <select id="judge-strategy" aria-label="Strategy to judge"><option value="">All strategies</option></select>
+              <button type="button" id="run-judge" class="primary">Run LLM judge</button>
+              <span id="judge-cost" class="hint"></span>
+            </div>
+            <label class="toggle"><input type="checkbox" id="auto-accept" /> Keep the judge's grades automatically</label>
+            <details class="note" data-note="judge-howto">
+              <summary><strong>How the judge works</strong></summary>
+              <div class="note-body">
+                <p>It grades top-10 results that have no grade yet, using only the search, the rubric, and the document text. It never sees strategy names.</p>
+                <p>Its grades count in nDCG and are marked LLM. Turn off automatic grading to be asked about the results it is unsure of.</p>
+                <p id="judging-summary"></p>
+              </div>
+            </details>
+          </div>
+          <div class="panel-block">
+            <h2>Results to check</h2>
+            <div class="judging-actions">
+              <select id="judging-category" aria-label="Category"><option value="">All categories</option></select>
+              <button type="button" id="accept-all" class="ghost">Keep the judge's grade on all</button>
+            </div>
+            <div id="judging-docs"></div>
+          </div>
+        </section>
+
+        <section id="compare" class="view hidden">
+          <form id="compare-form" class="store-search">
+            <input id="compare-query" placeholder="Search documents" />
+            <select id="compare-pick" aria-label="Pick a judged query"><option value="">Judged queries…</option></select>
+            <select id="compare-left" aria-label="Left strategy"></select>
+            <button type="button" id="compare-swap" class="ghost" title="Swap the two strategies" aria-label="Swap strategies">⇄</button>
+            <select id="compare-right" aria-label="Right strategy"></select>
+            <button class="primary" type="submit">Compare</button>
+          </form>
+          <p id="compare-summary" class="compare-summary"></p>
+          <p id="compare-note" class="hint"></p>
+          <div class="compare-body">
+            <aside class="facet-panel">
+              <p id="facet-field" class="facet-field"></p>
+              <p id="facet-note" class="hint"></p>
+              <button type="button" id="facet-clear" class="ghost hidden">Clear filters</button>
+              <div id="facets" class="facets"></div>
+            </aside>
+            <div id="compare-lists" class="pair"></div>
+          </div>
+        </section>
+
+        <section id="architecture" class="view hidden">
+          <form id="arch-form" class="store-search">
+            <input id="arch-query" placeholder="Query to render" />
+            <select id="arch-strategy"></select>
+            <button class="primary" type="submit">Render</button>
+          </form>
+          <div id="flow" class="flow"></div>
+          <h2>Document schema</h2>
+          <div id="schema-card" class="schema-card"></div>
+          <h2>Rendered query</h2>
+          <pre id="rendered-query"></pre>
+          <h2>Index settings</h2>
+          <pre id="index-settings"></pre>
+          <h2>Index mapping</h2>
+          <pre id="mapping"></pre>
+          <h2>Client code</h2>
+          <pre id="client-files">No client files yet.</pre>
+        </section>
+
+        <section id="shipping" class="view hidden">
+          <p class="hint">Copy a strategy's search/api.py into search-api when customers should run it. The performance screen sorts strategies by nDCG and keeps the overall best at the top. PRs and tests run in the checkout you saved under Artifacts, on this computer.</p>
+          <div class="actions">
+            <button type="button" class="ghost ship" data-slot="search_api">PR for search-api</button>
+            <button type="button" class="ghost ship" data-slot="search_ui">PR for search-ui</button>
+            <button type="button" class="ghost ship" data-slot="elasticsearch">PR for the mapping</button>
+            <button type="button" class="ghost test-repo" data-slot="search_api">Test search-api</button>
+            <button type="button" class="ghost test-repo" data-slot="search_ui">Test search-ui</button>
+          </div>
+        </section>
+      </main>
+
+      <aside class="drawer" id="drawer">
+        <div class="drawer-grip" id="chat-grip" title="Drag left or right to resize" aria-hidden="true"></div>
+        <div class="drawer-head" id="chat-head">
+          <p class="drawer-kicker">Melody</p>
+          <div class="drawer-tools">
+            <button type="button" id="chat-expand" class="ghost" aria-pressed="false">Expand</button>
+            <button type="button" id="chat-hide" class="ghost" aria-label="Hide the chat">Hide</button>
+          </div>
+        </div>
+        <div id="chat-tabs" class="chat-tabs" role="tablist" aria-label="Chats"></div>
+        <div id="transcript" class="transcript"></div>
+        <div class="composer">
+          <label class="chat-box">
+            <textarea id="chat-text" rows="3" placeholder="Type a message"></textarea>
+          </label>
+          <div class="composer-row">
+            <button type="button" id="chat-send" class="primary">Send</button>
+            <button type="button" id="chat-stop" class="ghost" disabled>Stop</button>
+          </div>
+        </div>
+      </aside>
+      <button type="button" id="chat-show" class="chat-tab" aria-label="Show the Melody chat">Melody</button>
+    </div>
+  </div>
+  <div id="login" class="login hidden">
+    <form id="login-form">
+      <p class="drawer-kicker">Melody</p>
+      <p class="hint">Sign in to your search team's workspace.</p>
+      <label>Username <input id="login-user" autocomplete="username" /></label>
+      <label>Password <input id="login-pass" type="password" autocomplete="current-password" /></label>
+      <button class="primary" type="submit">Sign in</button>
+      <p id="login-status" class="status"></p>
+    </form>
+  </div>
+  <script src="/static/app.js?v=72"></script>
+</body>
+</html>

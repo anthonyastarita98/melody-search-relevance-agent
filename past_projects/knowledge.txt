@@ -1,0 +1,128 @@
+SEARCH RELEVANCY: CORE PRINCIPLES
+(The full technique catalog, with when to use each one, is in harness/knowledge/playbook.md.)
+
+====================
+HOW TO WORK
+====================
+
+Start from the labels, not from hunches.
+Build a categorized judgment list first: queries grouped by shape or intent (one-word topics, names and codes,
+questions, long phrases, misspellings, filters in words). Every change should answer a problem seen in one of
+those categories. Hunches are fine to try, but most of the query should be direct answers to observed failures.
+That keeps the query simple and explainable, and it avoids paying query time or ingest work for a problem
+that is already solved.
+
+One category, one cause, one change.
+Change one thing at a time, measure it on every category, and say what got worse. A change applies to every
+query, so a win in one category can be a loss in another.
+
+Fix the problem at the right layer.
+Search can change at every layer: the data and schema, the analyzer, the documents (enrichment), the searcher's
+text (normalization, rewriting, routing), the retriever (word matching, vectors, hybrid), the ranking (boosts,
+rules, reranking), and the search API or client. Some problems are better solved outside the engine, and that is
+fine: normalizing phone numbers in client code with a standard library is simpler than doing it in analyzers.
+
+A missing word is not a missing answer.
+When a search's words are not in the documents (a brand name, a lay term, an abbreviation, a misspelling), the
+documents may still answer it in other words. Bridge the gap before calling a query impossible: rewrite the
+query, enrich the documents, or match by meaning. A query is impossible only when no document answers it,
+checked by word, by other words, and by meaning.
+
+Do not fit the test.
+Never build a fix from the judged queries themselves (a typo map or a synonym list of their exact words). It
+raises the score without helping real searchers. A general rule that runs on every search is fine.
+
+====================
+TECHNIQUES IN BRIEF
+====================
+
+Normalization: an easy win.
+Lowercasing, accent folding, stemming, and pattern replacements make different spellings of the same thing
+match. Example: "9 volt", "9v", and "9 v" should return the same results; a pattern replace filter that joins a
+digit and a unit does it. Stakeholders almost always agree these should match.
+
+Stopwords: a no-brainer.
+If a field is full of common words (the, of, is), use a standard stopword list on it.
+
+Stemming.
+Folds plurals and word forms (shoes and shoe). Prefer a light stemmer; aggressive stemming merges words that
+mean different things. Keep an unstemmed subfield for exact matches.
+
+Shingles and phrases.
+BM25 ignores word order: its score comes from how often a word appears, how rare it is, and how long the field
+is. For long text fields, consider shingles or a phrase clause so documents that keep the query's word order
+score higher.
+
+Synonyms: a bandage.
+Synonym lists are hard to maintain. Use them for acronyms and fixed equivalents (WWII and World War 2) and to
+steer intent in a narrow domain. For broad vocabulary gaps prefer vector search, query rewriting, or document
+enrichment, which need less upkeep. Be careful with tokenization and spacing in multi-word synonyms; use
+synonym_graph at query time.
+
+Vector search and hybrid.
+Matches by meaning, so it bridges different words for the same thing with little tuning. It is weak on exact
+names, codes, numbers, rare terms, and negation, so pair it with word matching (hybrid) instead of replacing it.
+
+Query enrichment (client side).
+Prepare the searcher's text before the engine sees it: normalize, fix spelling, recognize entities, classify
+intent, extract filters, or let an LLM add the words relevant documents use. Route different query shapes to
+different query templates.
+
+Document enrichment (ingest side).
+Add what the documents lack: values parsed out with rules or regex, entities, categories, an LLM description,
+everyday search terms, or the natural-language questions a document answers. Priority decides what to enrich:
+if you know the tiers of results you want, you know which fields to build.
+Example: in a contract search engine, searchers typed "Notice" and wanted notice clauses, but got any text that
+mentioned "noticed". A regex parsed clause headings at ingest (a number or letter with optional periods or
+parentheses, followed by text starting with a capital letter) into their own field. Searching that field first
+lifted that category by about 70%.
+
+Dynamic query generation.
+Build MUST and SHOULD clauses from what the query contains: entities, parts of speech, or an LLM's reading of
+it. A recognized brand becomes a filter or a strong clause; leftover words stay loose.
+
+Query relaxation and tiered search.
+Using more than one query is fine. If a strict query (all words, filters) returns nothing, rerun it looser (some
+words, fewer filters) or suggest removing a filter. The reverse holds when results are overwhelming. dis_max or
+a tiered retriever expresses tiers in one request: exact match, then phrase, then loose.
+
+Dynamic facets.
+Show the facets that matter for the results returned, not a fixed list.
+
+====================
+SCORING PHILOSOPHY
+====================
+
+Keep scores small and readable.
+Treat the score as a grade out of 100%: each field or clause is a share of the rubric. "A content match adds
+30 to 40%, a title match 10%, a vector match up to 20%" is readable; a score of 32387.98 is not. Normalized
+blends (a linear retriever with minmax) and additive function_score help.
+
+Beware multiplicative boosts.
+They make large, unpredictable scores. Prefer additive boosts.
+
+No unintentional overshadowing.
+A heavily boosted field can dominate: with a boost of 10 on review score, a well-reviewed wrong product beats
+the right one. A boost should never outweigh being the right document.
+
+Decide on purpose whether documents may leapfrog.
+Sometimes results must sit in strict tiers (in stock always above out of stock; the searcher's language above
+another). Then use filters, sorting, or tiered queries, not boosts. Other times a slight preference should be
+beatable by a much more relevant document; then a small boost is right.
+
+Use boosts rarely.
+A boost is a nudge or a tiebreaker between near-identical documents, not the main part of scoring.
+
+====================
+DATA AND SCHEMA
+====================
+
+Let the data say how to analyze it.
+Look at each field's range of values. A field holding only "usd" and "yen" needs a keyword field, not copies
+under the whitespace and English analyzers.
+
+Nested vs flat.
+Test it: how much metadata is kept, query speed, schema complexity, index size, and any relevancy change.
+
+Painless scripting.
+Only when there is no other way. It is slow.

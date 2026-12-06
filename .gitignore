@@ -1,0 +1,27 @@
+.env
+harness/data/workspace.json
+harness/data/uploads/
+harness/data/checkouts/
+harness/data/users.json
+harness/data/teams.json
+harness/data/teams/
+harness/data/.secret
+.venv/
+__pycache__/
+*.pyc
+.DS_Store
+.pytest_cache/
+
+# Client work and engagement notes stay private.
+past_projects/*
+!past_projects/knowledge.txt
+docs/past-projects/
+docs/relevancy-agent-spec.md
+
+# Local state: Claude session data, embedding cache, per-dataset workspaces, spend, test results.
+harness/data/agent/
+harness/data/vectors/
+harness/data/workspace-*.json
+harness/data/spend.json
+harness/data/active_dataset.txt
+harness/prompt_tests/results/
