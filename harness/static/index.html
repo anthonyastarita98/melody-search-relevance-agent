@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=83" />
+  <link rel="stylesheet" href="/static/styles.css?v=90" />
 </head>
 <body data-page="home">
   <aside class="side">
@@ -263,6 +263,7 @@
           <p class="drawer-kicker">Melody</p>
           <div class="drawer-tools">
             <button type="button" id="chat-expand" class="ghost" aria-pressed="false">Expand</button>
+            <label class="auto-accept" title="Off: Melody asks before choices that are yours to make (fields, weights, k, analyzers, cost), with Accept, Run an experiment, or Reject. On: she decides, runs experiments when unsure, and explains."><input type="checkbox" id="auto-accept-suggestions" /> Auto-accept</label>
             <button type="button" id="chat-hide" class="ghost" aria-label="Hide the chat">Hide</button>
           </div>
         </div>
@@ -291,6 +292,6 @@
       <p id="login-status" class="status"></p>
     </form>
   </div>
-  <script src="/static/app.js?v=90"></script>
+  <script src="/static/app.js?v=95"></script>
 </body>
 </html>

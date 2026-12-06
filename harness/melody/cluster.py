@@ -125,7 +125,7 @@ VECTOR_FIELD = "embedding"
 QUERY_VECTOR = "{{query_vector}}"  # The search API puts the embedded query here.
 
 
-def search_body(query: str, weights: dict[str, float], brands: list[str] | None = None, facet: str = "", title: str = "title", fuzzy_fields: list[str] | None = None, vector_weight: float = 0.0, vector_k: int = 50) -> dict:
+def search_body(query: str, weights: dict[str, float], brands: list[str] | None = None, facet: str = "", title: str = "title", fuzzy_fields: list[str] | None = None, vector_weight: float = 0.0, vector_k: int = 50, fusion: str = "linear") -> dict:
     fuzzy_fields = [f for f in (fuzzy_fields or []) if weights.get(f)]
     fields = [f"{name}^{weight:g}" for name, weight in weights.items() if weight and name not in fuzzy_fields]
     if not fields and not fuzzy_fields:
@@ -151,6 +151,10 @@ def search_body(query: str, weights: dict[str, float], brands: list[str] | None 
         knn = {"knn": {"field": VECTOR_FIELD, "query_vector": QUERY_VECTOR, "k": vector_k, "num_candidates": vector_k * 2}}
         if chosen and facet:
             knn["knn"]["filter"] = [{"terms": {f"{facet}.raw": chosen}}]
+        if fusion == "rrf":
+            # Reciprocal rank fusion: by rank only, so there is no weight.
+            return {"size": 10, "_source": source, "retriever": {"rrf": {"retrievers": [{"standard": {"query": query_clause}}, knn],
+                                                                        "rank_window_size": max(vector_k, 50), "rank_constant": 60}}}
         legs = [{"retriever": knn, "weight": round(vector_weight, 3), "normalizer": "minmax"}]
         if vector_weight < 1:
             legs.insert(0, {"retriever": {"standard": {"query": query_clause}}, "weight": round(1 - vector_weight, 3), "normalizer": "minmax"})

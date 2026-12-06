@@ -787,3 +787,9 @@ button.busy::after { content: ""; position: absolute; right: 10px; top: 50%; wid
 #chat-send { background: linear-gradient(90deg, #ff5f5c, #3a8cf5); border: 0; }
 #chat-send:hover:not(:disabled) { filter: brightness(1.05); }
 .chat-tab-item.on { border-color: #d9dbe8; box-shadow: inset 0 2px 0 #ff6b66; background: linear-gradient(180deg, #fff, #fff); }
+
+.auto-accept { display: inline-flex; align-items: center; gap: 5px; font-size: 12.5px; color: var(--muted); cursor: pointer; white-space: nowrap; }
+.auto-accept input { accent-color: #ff5f5c; margin: 0; }
+.chat-options.decision .chat-option:nth-child(2) { background: linear-gradient(90deg, #f1f6ff, #f7f1ff); }
+.chat-options.decision .chat-option:nth-child(3) { color: var(--muted); }
+.chat-options.decision .chat-option.recommended::after { content: none; }

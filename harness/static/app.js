@@ -363,7 +363,24 @@ $("clear-use-case").addEventListener("click", async () => {
   }
 });
 
+async function loadAutoAccept() {
+  try {
+    const info = await (await fetch("/api/settings/auto-accept")).json();
+    $("auto-accept-suggestions").checked = !!info.on;
+  } catch {}
+}
+
+$("auto-accept-suggestions").addEventListener("change", async (event) => {
+  try {
+    const info = await post("/api/settings/auto-accept", { on: event.target.checked });
+    logActivity(info.on ? "Auto-accept is on: Melody will act on her suggestions, run experiments when unsure, and explain her choices." : "Auto-accept is off: Melody will ask before choices that are yours to make, with Accept, Run an experiment, or Reject.", "settings");
+  } catch (error) {
+    logActivity(error.message, "settings", "bad");
+  }
+});
+
 async function loadWorkspace() {
+  loadAutoAccept();
   loadDatasets();
   const response = await fetch("/api/workspace");
   state.workspace = await response.json();
@@ -1035,7 +1052,8 @@ function bubbleNode(who, text, options, used) {
 // Clickable choices. Picking one sends its message as the user's next turn and locks the others.
 function optionRow(options, node) {
   const row = document.createElement("div");
-  row.className = "chat-options";
+  const decision = options.length === 3 && options[0].label === "Accept" && options[2].label === "Reject";
+  row.className = "chat-options" + (decision ? " decision" : "");
   for (const option of options) {
     const button = document.createElement("button");
     button.type = "button";

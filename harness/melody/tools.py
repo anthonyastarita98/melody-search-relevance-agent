@@ -130,7 +130,7 @@ def _fingerprint(strategy: dict) -> str:
     weights, exact, title = _ranking(strategy)
     return json.dumps({
         "weights": weights, "exact": sorted(exact), "title": title, "analysis": _analysis(strategy),
-        "catalog": catalog_version(strategy), "vector": vector_weight(strategy),
+        "catalog": catalog_version(strategy), "vector": vector_settings(strategy) if vector_weight(strategy) else 0,
         "rewrite": __import__("melody.rewrite", fromlist=["cache_key"]).cache_key() if uses_rewrite(strategy) else "",
     }, sort_keys=True, default=str)
 
@@ -165,7 +165,9 @@ def describe_strategy(strategy: dict) -> str:
     if uses_rewrite(strategy):
         parts.append("An LLM adds the words relevant documents would likely use to each search.")
     if vector_weight(strategy):
-        parts.append(f"Blends in vector search (meaning, not words) at {round(vector_weight(strategy) * 100)}% of the score.")
+        v = vector_settings(strategy)
+        blend = "fused by rank (RRF)" if v["fusion"] == "rrf" else f"at {round(v['weight'] * 100)}% of the score"
+        parts.append(f"Blends in vector search (meaning, not words) {blend}, embedding {' + '.join(v['fields'])} with {v['model']}, top {v['k']} by meaning.")
     for rule in strategy.get("enrich") or []:
         if rule.get("method") == "llm_terms":
             parts.append(f"Adds LLM-written everyday search terms to each document ({rule.get('field')}).")
@@ -197,6 +199,29 @@ def _with_rewrite(strategy: dict, query: str, text: str) -> str:
     return f"{text} {extra}".strip() if extra else text
 
 
+VECTOR_DEFAULTS = {"k": 50, "fusion": "linear"}
+
+
+def vector_settings(strategy: dict) -> dict:
+    """Every choice the vector leg makes for a strategy, with the defaults filled in. Each one is the user's to set:
+    the fields embedded, the model, how many documents the leg returns (k), how the legs are fused, and the weight."""
+    from melody import vectors
+
+    schema = get_document_schema()
+    title = schema.get("title") or "title"
+    default_fields = [title] + [f for f in schema.get("text") or [] if f != title]
+    known = set(schema.get("text") or []) | {r.get("field") for r in strategy.get("enrich") or []}
+    fields = [f for f in strategy.get("vector_fields") or [] if f in known] or default_fields
+    fusion = strategy.get("vector_fusion") if strategy.get("vector_fusion") in ("linear", "rrf") else VECTOR_DEFAULTS["fusion"]
+    try:
+        k = max(5, min(200, int(strategy.get("vector_k") or VECTOR_DEFAULTS["k"])))
+    except (TypeError, ValueError):
+        k = VECTOR_DEFAULTS["k"]
+    model = strategy.get("vector_model") or vectors.MODEL_NAME
+    return {"weight": vector_weight(strategy), "fields": fields, "k": k, "fusion": fusion, "model": model,
+            "defaults_used": [name for name, key in (("fields", "vector_fields"), ("k", "vector_k"), ("fusion", "vector_fusion"), ("model", "vector_model")) if not strategy.get(key)]}
+
+
 def _vector_leg(strategy: dict, text: str) -> dict[str, float] | None:
     weight = vector_weight(strategy)
     if not weight:
@@ -205,7 +230,8 @@ def _vector_leg(strategy: dict, text: str) -> dict[str, float] | None:
 
     if not vectors.available():
         return None
-    return vectors.nearest(text, strategy_products(strategy), get_document_schema())
+    v = vector_settings(strategy)
+    return vectors.nearest(text, strategy_products(strategy), get_document_schema(), v["k"], v["fields"], v["model"])
 
 
 def ranked_ids(strategy: dict, text: str, key: str | None = None) -> list[tuple[str, float]]:
@@ -223,7 +249,8 @@ def ranked_ids(strategy: dict, text: str, key: str | None = None) -> list[tuple[
     if text not in rankings:
         weights, exact, title = _ranking(strategy)
         ranked = score_products(text, strategy_products(strategy), weights, exact, bucket["stats"], title, _analysis(strategy),
-                                vector=_vector_leg(strategy, text), vector_weight=vector_weight(strategy))
+                                vector=_vector_leg(strategy, text), vector_weight=vector_weight(strategy),
+                                fusion=vector_settings(strategy)["fusion"], window=vector_settings(strategy)["k"])
         rankings[text] = [(str(row["id"]), row["score"]) for row in ranked]
         bucket["products"] = None
     return rankings[text]
@@ -326,9 +353,10 @@ def _queries_for(categories: list[dict] | None = None) -> list[dict]:
     return rows
 
 
-def _queries_through_api(strategy_id: str) -> list[dict]:
+def _queries_through_api(strategy_id: str, strategy: dict | None = None) -> list[dict]:
+    """The judged queries as this strategy sends them. strategy overrides the saved settings (an experiment's variant)."""
     expand = strategy_expander(strategy_id)  # look the expander up once, not once per query
-    saved = strategy_by_id(strategy_id) if any(s["id"] == strategy_id for s in strategies()) else None
+    saved = strategy or (strategy_by_id(strategy_id) if any(s["id"] == strategy_id for s in strategies()) else None)
     if expand is None:
         # No strategy library file: run the client code saved on the strategy, so it still counts in the score.
         from melody.store import saved_expander
@@ -448,6 +476,11 @@ def _strategy_changes(before: dict | None, after: dict) -> list[str]:
         out.append("enrichment " + (", ".join(f"{r['field']} from {r['from']} by {r['method'].replace('_', ' ')}" for r in enrich_rules(after)) or "none"))
     if vector_weight(before) != vector_weight(after):
         out.append(f"vector search weight {vector_weight(before)} to {vector_weight(after)} (hybrid: words and meaning blended)")
+    if vector_weight(after):
+        vb, va = vector_settings(before), vector_settings(after)
+        for key, label in (("fields", "vector fields"), ("k", "vector k"), ("fusion", "fusion"), ("model", "embedding model")):
+            if vector_weight(before) and vb[key] != va[key]:
+                out.append(f"{label} {vb[key]} to {va[key]}")
     if uses_rewrite(before) != uses_rewrite(after):
         out.append("LLM query rewriting " + ("on" if uses_rewrite(after) else "off"))
     plain = {"", 'return text or ""', "return text"}
@@ -748,7 +781,41 @@ async def t_list_strategies(args: dict) -> dict:
     return {"strategies": rows, "summary": f"{len(rows)} saved strategies."}
 
 
+async def t_experiment(args: dict) -> dict:
+    from melody.experiments import _label, public, run_experiment
+
+    base = _match(args.get("name") or args.get("strategy_id") or "")
+    parameter = args.get("parameter") or ""
+    result = await run_experiment(base, parameter, args.get("values") or None, (args.get("field") or "").strip(), args.get("fixed") or None)
+    out = public(result)
+    from melody.store import load, save
+
+    data = load()
+    data["experiments"] = ([{"at": _now(), "strategy": strategy_label(base), **{k: out[k] for k in ("parameter", "field", "summary")},
+                             "rows": [{k: r[k] for k in ("label", "ndcg", "unjudged", "current")} for r in out["rows"]]}]
+                           + (data.get("experiments") or []))[:10]
+    save(data)
+    if args.get("save_best") in (True, "true", "yes", 1):
+        best = result["best"]
+        if best.get("current"):
+            out["summary"] += " The current setting is already the best, so nothing was saved."
+            return out
+        fork = {k: v for k, v in best["_variant"].items() if k not in ("number", "index", "stale", "created")}
+        fork["id"] = "strategy-" + datetime.now(timezone.utc).strftime("%H%M%S%f")[:12]
+        change = f"{parameter.replace('_', ' ')}{' on ' + result['field'] if result['field'] else ''} {_label(parameter, best['value'], result['field'])}"
+        fork["name"] = (args.get("new_name") or f"{change[:1].upper() + change[1:]} (from #{base.get('number')})").strip()[:48]
+        fork["summary"] = f"A copy of {strategy_label(base)}: {change}, the best value in an experiment."
+        fork["created"] = _now()
+        saved = save_strategy(fork)
+        run = measure_strategy(saved)
+        out["saved"] = {"id": saved["id"], "label": strategy_label(saved), "ndcg": run["ndcg"]}
+        out["summary"] += f" Saved the winner as {strategy_label(saved)} and measured it at {run['ndcg']}."
+    return out
+
+
 async def t_read_strategy(args: dict) -> dict:
+    if not (args.get("name") or args.get("strategy_id")):
+        return await t_list_strategies(args)
     row = _match(args.get("name") or args.get("strategy_id") or "")
     files = client_files(row["id"])
     return {
@@ -844,6 +911,14 @@ def _copy_name(row: dict, args: dict) -> str:
     change = ""
     if args.get("vector_weight") not in (None, ""):
         change = f"vector search {round(float(args['vector_weight']) * 100)}%"
+    elif args.get("vector_fields"):
+        change = f"vectors on {' + '.join(args['vector_fields'])}"
+    elif args.get("vector_k"):
+        change = f"vector k {args['vector_k']}"
+    elif args.get("vector_fusion"):
+        change = f"{args['vector_fusion']} fusion"
+    elif args.get("vector_model"):
+        change = f"model {args['vector_model']}"
     elif args.get("llm_rewrite") not in (None, ""):
         change = "LLM rewriting" if args.get("llm_rewrite") not in (False, "false", "no", 0) else "no LLM rewriting"
     elif args.get("fuzzy_field"):
@@ -959,6 +1034,28 @@ async def t_edit_strategy(args: dict) -> dict:
             raise ToolError("Vector search can't be measured on this machine: " + vectors.unavailable_reason())
         updated["vector_weight"] = max(0.0, min(1.0, float(args["vector_weight"])))
         updated["stale"] = True
+    vector_extra = {key: args.get(key) for key in ("vector_fields", "vector_k", "vector_fusion", "vector_model") if args.get(key) not in (None, "", [])}
+    if vector_extra:
+        from melody import vectors
+
+        schema_fields = set(get_document_schema()["text"]) | {r.get("field") for r in updated.get("enrich") or []}
+        if "vector_fields" in vector_extra:
+            fields = [f for f in vector_extra["vector_fields"] if f in schema_fields]
+            if not fields:
+                raise ToolError(f"Vector fields come from: {', '.join(sorted(schema_fields))}.")
+            updated["vector_fields"] = fields
+        if "vector_k" in vector_extra:
+            updated["vector_k"] = max(5, min(200, int(vector_extra["vector_k"])))
+        if "vector_fusion" in vector_extra:
+            if vector_extra["vector_fusion"] not in ("linear", "rrf"):
+                raise ToolError("Fusion is linear (weighted, minmax) or rrf (by rank, no weight).")
+            updated["vector_fusion"] = vector_extra["vector_fusion"]
+        if "vector_model" in vector_extra:
+            if vector_extra["vector_model"] not in vectors.models():
+                raise ToolError(f"Embedding models on this machine: {', '.join(vectors.models())}.")
+            updated["vector_model"] = vector_extra["vector_model"]
+        updated["stale"] = True
+        vector_set = vector_set or True
     rewrite_set = args.get("llm_rewrite") not in (None, "")
     if rewrite_set:
         updated["llm_rewrite"] = args.get("llm_rewrite") not in (False, "false", "no", 0)
@@ -1251,6 +1348,7 @@ def render_query(query: str, strategy_id: str | None = None) -> dict:
 
     extra = [r["field"] for r in enrich_rules(row) if r["field"] not in schema["text"]]
     planned = index_mapping(analysis=_analysis(row), extra_fields=extra, vector_dims=384 if vector_weight(row) else 0)
+    vset = vector_settings(ranked_by)
     return {
         "strategy_id": row["id"],
         "steps": steps,
@@ -1259,7 +1357,9 @@ def render_query(query: str, strategy_id: str | None = None) -> dict:
         "enrich": enrich_rules(row),
         "planned_mapping": planned,
         "cluster": _may_call_cluster(),
-        "query": search_body(steps["final_text"], weights, None, facet, title, [f for f, o in _analysis(ranked_by).items() if "fuzzy" in o], vector_weight=vector_weight(ranked_by)),
+        "vector": vset if vector_weight(ranked_by) else None,
+        "query": search_body(steps["final_text"], weights, None, facet, title, [f for f, o in _analysis(ranked_by).items() if "fuzzy" in o], vector_weight=vector_weight(ranked_by),
+                             vector_k=vset["k"], fusion=vset["fusion"]),
         "lane": classify_query(query),
         "index": row.get("index") or strategy_index_name(row["id"]),
         "weights": weights,
@@ -2070,14 +2170,22 @@ TOOLS: dict[str, dict[str, Any]] = {
         }, ["action"]),
         "run": t_update_categories,
     },
-    "list_strategies": {
-        "description": "List saved strategies with their index. Does not reindex or pull.",
-        "schema": _schema(),
-        "run": t_list_strategies,
+    "experiment": {
+        "description": "Try several values of one setting on unsaved copies of a strategy and score each with the local measure: vector_weight, vector_fields, vector_k, vector_fusion, vector_model, field_weight, stem, fuzzy, exact (these four need field), or llm_rewrite. Leave values empty for a sensible sweep. fixed applies settings to every variant first (for example {\"vector_weight\": 0.3} to sweep vector_k on a strategy without vectors). save_best makes the winner a new strategy (a fork) and measures it. Free except LLM rewriting (about $0.001 per 25 searches, once). Use it whenever the right value is the user's or the data's call.",
+        "schema": _schema({
+            "name": _NAME,
+            "parameter": {"type": "string", "enum": ["vector_weight", "vector_fields", "vector_k", "vector_fusion", "vector_model", "field_weight", "stem", "fuzzy", "exact", "llm_rewrite"]},
+            "values": {"type": "array", "items": {}, "description": "Values to try. For vector_fields, each value is a list of fields."},
+            "field": {"type": "string", "description": "The field for field_weight, stem, fuzzy, or exact."},
+            "fixed": {"type": "object", "description": "Settings applied to every variant before the sweep."},
+            "save_best": {"type": "boolean", "description": "Save the best variant as a new strategy and measure it."},
+            "new_name": {"type": "string", "description": "A plain name for the saved winner."},
+        }, ["name", "parameter"]),
+        "run": t_experiment,
     },
     "read_strategy": {
-        "description": "Read one strategy: summary, field weights, ingest mode, README, and its API files.",
-        "schema": _schema({"name": _NAME}, ["name"]),
+        "description": "Read one strategy: summary, field weights, vector settings, ingest mode, README, and its API files. With no name, list every saved strategy.",
+        "schema": _schema({"name": _NAME}),
         "run": t_read_strategy,
     },
     "create_strategy": {
@@ -2103,7 +2211,11 @@ TOOLS: dict[str, dict[str, Any]] = {
             "enrich": {"type": "boolean", "description": "False removes the enrichment for enrich_field."},
             "exact_field": {"type": "string", "description": "A field to add an exact-match boost on."},
             "exact": {"type": "boolean", "description": "False removes the exact-match boost from exact_field."},
-            "vector_weight": {"type": "number", "description": "0 to 1. Adds a vector (dense embedding) leg and blends it with the word score: 0 is words only, 0.3 to 0.5 is a typical hybrid, 1 is vector search alone. Measured locally with a small embedding model."},
+            "vector_weight": {"type": "number", "description": "0 to 1. Adds a vector (dense embedding) leg and blends it with the word score: 0 is words only, 1 is vector search alone. The best value depends on the data; run an experiment rather than guessing."},
+            "vector_fields": {"type": "array", "items": _S, "description": "Fields joined and embedded for the vector leg, in order. Default: the title, then the other searchable fields. A small model reads about the first 250 words, so put the field that carries the subject first."},
+            "vector_k": {"type": "integer", "description": "How many documents the vector leg returns per search (kNN k; num_candidates is twice that). Default 50."},
+            "vector_fusion": {"type": "string", "enum": ["linear", "rrf"], "description": "linear: weighted blend of minmax-scaled scores (uses vector_weight). rrf: reciprocal rank fusion, by rank only, no weight to tune. Default linear."},
+            "vector_model": {"type": "string", "description": "Embedding model, from the ones on this machine. Default msmarco-MiniLM-L-12-v3 (trained for search)."},
             "llm_rewrite": {"type": "boolean", "description": "True: before each search, an LLM adds the words a relevant document would likely use (a brand to its generic name, a lay term to the medical one, an abbreviation spelled out). The searcher's words stay. Costs about $0.001 per 25 new searches, once. False turns it off."},
             "as_new": {"type": "boolean", "description": "Make the change on a new copy and leave the named strategy as it is. Use it for experiments."},
             "new_name": {"type": "string", "description": "A new name, 2 to 6 plain words saying what the strategy does, for someone who does not know search jargon, for example 'Typos forgiven in titles' or 'Question words removed'. Never 'variant', 'copy', or 'template'. With as_new it names the copy; alone it renames the strategy."},

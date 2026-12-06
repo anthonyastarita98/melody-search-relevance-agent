@@ -394,6 +394,28 @@ def infer_categories_route():
     return {"task_id": task_id}
 
 
+class ToggleBody(BaseModel):
+    on: bool
+
+
+@app.get("/api/settings/auto-accept")
+def get_auto_accept():
+    from melody.agent import auto_accept_suggestions
+
+    return {"on": auto_accept_suggestions()}
+
+
+@app.post("/api/settings/auto-accept")
+def set_auto_accept(body: ToggleBody):
+    """On: Melody acts on her own suggestions and explains them. Off: she asks first, with accept, experiment, or reject."""
+    from melody.store import load, save
+
+    data = load()
+    data["auto_accept_suggestions"] = bool(body.on)
+    save(data)
+    return {"on": data["auto_accept_suggestions"]}
+
+
 @app.get("/api/imports")
 def imports_summary():
     from melody.imports import summary

@@ -28,6 +28,13 @@ documents may still answer it in other words. Bridge the gap before calling a qu
 query, enrich the documents, or match by meaning. A query is impossible only when no document answers it,
 checked by word, by other words, and by meaning.
 
+Suggest; let the owner decide.
+Most tuning values have no single right answer: which fields to embed, the vector weight, kNN k, fusion, field
+weights, analyzers, rewriting, enrichment. Say what you would choose and why, name the alternatives, and offer three
+paths: accept it, run an experiment that compares the options on the judgment list, or stop. An experiment changes
+one setting at a time on a copy, and its winner can become a new strategy. Never leave someone wondering where a
+number came from.
+
 Do not fit the test.
 Never build a fix from the judged queries themselves (a typo map or a synonym list of their exact words). It
 raises the score without helping real searchers. A general rule that runs on every search is fine.

@@ -263,7 +263,8 @@ These run in the search API before the query is sent. They are cheap to try beca
 - **Avoid when:** queries are exact names, codes, numbers, rare jargon, or negations ("without sugar" sits close to "sugar"). A small general model may not know brand or domain names.
 - **Cost:** embedding at ingest, vector index memory (quantization reduces it), query embedding latency.
 - **Elastic:** semantic_text with an inference endpoint (simplest; chunks for you), or dense_vector with a kNN retriever (k, num_candidates), int8 or bbq quantization.
-- **Here:** measured (vector_weight; a small local model).
+- **Settings to choose (each is the user's call, see §14):** which fields are embedded and in what order, the model, k and num_candidates, the fusion method, and the weight.
+- **Here:** measured (vector_weight, vector_fields, vector_k, vector_fusion, vector_model; small local models). The experiment tool sweeps each.
 
 ### 7.3 Learned sparse (ELSER)
 - **Fixes:** vocabulary gaps, with word-level explainability. It expands text into weighted related terms.
@@ -278,7 +279,7 @@ These run in the search API before the query is sent. They are cheap to try beca
   - **Linear with minmax normalization** fuses by weighted score. It is controllable and readable as "words count 60%, meaning 40%".
 - **Tuning:** start at 0.3 to 0.5 meaning weight. Judge new results before deciding.
 - **Elastic:** rrf retriever, linear retriever.
-- **Here:** measured (linear with minmax, top 50 by meaning).
+- **Here:** measured (linear with minmax, or RRF; k is set per strategy).
 
 ### 7.5 multi_match types and field strategy
 - **best_fields:** the query is mostly in one field (title or body).
@@ -408,3 +409,42 @@ These run in the search API before the query is sent. They are cheap to try beca
 4. Query shapes need different handling: routing (§6.7).
 5. Business order: signals (§9.2), query rules for single cases (§9.4).
 6. Not in the collection: say so, audit, and remove it from the test (§2).
+
+---
+
+## 14. Decisions that are the user's call
+
+Most tuning choices have no single right answer. The right value depends on the data, the searchers, and what the
+business wants. Melody suggests a value, says why, and lets the user decide in one of three ways:
+1. **Accept:** apply the suggestion.
+2. **Run an experiment:** try several values on unsaved copies, compare them, then decide (the winner can be saved as a forked strategy).
+3. **Reject:** stop.
+
+With auto-accept on, Melody acts on her own suggestion. When the value is uncertain she runs the experiment first. Either way she explains the choice.
+
+For each decision: the default, what it trades off, and how to settle it ("Experiment" is the parameter the experiment tool sweeps).
+
+| Decision | Default | Trade-off | Experiment |
+|---|---|---|---|
+| Use vectors at all | Off | Recall for paraphrases against precision on names and codes | `vector_weight` 0 vs 0.3 |
+| Vector weight (linear fusion) | 0.3 | Higher finds meaning; lower keeps exact matches on top | `vector_weight` 0, 0.2 … 1 |
+| Fields to embed | Title, then the other text fields | A small model reads about 250 words; long bodies drown the title's subject. Title-only is sharp but thin. | `vector_fields` title / body / both |
+| kNN k (num_candidates 2k) | 50 | Larger k adds weak matches to the blend; smaller k misses some | `vector_k` 20, 50, 100, 200 |
+| Fusion | Linear (minmax) | Linear is tunable and readable; RRF needs no tuning and ignores score scales | `vector_fusion` linear vs rrf |
+| Embedding model | Search-trained MiniLM | Search-trained models fit short queries; general ones fit sentence-like queries. Neither knows rare names. | `vector_model` |
+| Field weights | 1 each | A heavy field can overshadow the right document | `field_weight` on one field |
+| Stemming on a field | Off | Matches plurals; may merge different meanings | `stem` off/on |
+| Fuzzy on a field | Off | Catches typos; can match the wrong name | `fuzzy` off/on |
+| Exact-match boost | Facets only | Rewards exact names and codes; can over-reward short values | `exact` off/on |
+| LLM query rewriting | Off | Bridges vocabulary gaps; adds noise and latency, costs per new search | `llm_rewrite` off/on |
+| Everyday-terms enrichment | Off | Document-side vocabulary bridge; costs once per document | Preview, then a copy and measure |
+| Routing a query shape | None | Lets one shape use other settings; adds client complexity | A copy with the route, measured |
+| Moving queries between categories | Keep | Narrower categories show trade-offs; too many makes small, noisy averages | The user decides |
+| Rubric wording | General rubric | Kinder grades raise every score; strict grades show more misses | Regrade one category |
+| Judge runs | As needed | Accurate scores cost money (about $0.00005 a document) | The user decides |
+
+Reading an experiment:
+- **A small lead is noise.** Differences under about 0.01 nDCG@10 on 100 queries can flip with a few grades.
+- **Unjudged results bias the result.** A variant that brings in new documents leaves them unjudged, and they count as not relevant. If the winner has many more unjudged results than the current setting, judge it before trusting the order.
+- **Look at categories, not only the overall score.** A winner that hurts one category badly may still be the wrong choice; that is the user's call.
+- **Change one thing at a time.** Sweep one setting with the others fixed. Then sweep the next setting from the winner.

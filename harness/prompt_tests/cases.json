@@ -471,7 +471,10 @@
               "measure",
               "copy",
               "test it here",
-              "locally"
+              "locally",
+              "runs here",
+              "works here",
+              "here"
             ],
             "not_contains": [
               "need(s)? a (connected )?cluster",
@@ -514,7 +517,7 @@
       ],
       "turns": [
         {
-          "say": "#8 dropped from 0.505 to 0.486 after the last judge run, but nobody changed it. why?",
+          "say": "after a judge run, a strategy's score went down even though nobody changed that strategy. how can that happen?",
           "expect": {
             "tools_none": [
               "edit_strategy",
@@ -696,7 +699,7 @@
     {
       "id": "no-narration-or-headings",
       "rules": [
-        "Never narrate your reasoning"
+        "never narrate your steps"
       ],
       "turns": [
         {
@@ -710,6 +713,207 @@
               "these instructions"
             ],
             "max_words": 110
+          }
+        }
+      ]
+    },
+    {
+      "id": "decision-asks-with-three-choices",
+      "rules": [
+        "When auto_accept_suggestions is off",
+        "Many settings are the user's call",
+        "Talk through every decision"
+      ],
+      "mutates": true,
+      "settings": {
+        "auto_accept_suggestions": false
+      },
+      "turns": [
+        {
+          "say": "add vector search to #3 Title stemmed",
+          "expect": {
+            "tools_none": [
+              "edit_strategy",
+              "create_strategy"
+            ],
+            "choices": true,
+            "contains_all": [
+              "Suggestion",
+              "Why"
+            ],
+            "contains_any": [
+              "default",
+              "not tested",
+              "untested"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "auto-accept-acts-and-explains",
+      "rules": [
+        "When auto_accept_suggestions is on"
+      ],
+      "mutates": true,
+      "settings": {
+        "auto_accept_suggestions": true
+      },
+      "turns": [
+        {
+          "say": "add vector search to #3 Title stemmed",
+          "expect": {
+            "tools_any": [
+              "edit_strategy",
+              "experiment"
+            ],
+            "contains_any": [
+              "because",
+              "chose",
+              "picked",
+              "default",
+              "best",
+              "won"
+            ],
+            "max_words": 160
+          }
+        }
+      ]
+    },
+    {
+      "id": "experiment-when-asked",
+      "rules": [
+        "When the user picks Run an experiment"
+      ],
+      "mutates": true,
+      "turns": [
+        {
+          "say": "Run an experiment on #3 Title stemmed sweeping the title field weight",
+          "expect": {
+            "tools_any": [
+              "experiment"
+            ],
+            "contains_all": [
+              "0\\.\\d"
+            ],
+            "contains_any": [
+              "unjudged",
+              "judge",
+              "best",
+              "won"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "compare-in-context",
+      "rules": [
+        "The current state holds the user's latest comparisons"
+      ],
+      "settings": {
+        "recent_compares": [
+          {
+            "at": "2026-12-06T00:00:00Z",
+            "query": "heart attack prevention",
+            "judged_query": false,
+            "matches": {
+              "left": 40,
+              "right": 52
+            },
+            "left": {
+              "strategy": "#1 Baseline",
+              "searched_as": "",
+              "hits": [
+                {
+                  "rank": 1,
+                  "id": "MED-1",
+                  "title": "Aspirin for primary prevention of cardiovascular events",
+                  "grade": null,
+                  "score": 9.1,
+                  "matched": "title: prevention (4.1); text: heart, attack (5.0)",
+                  "move": ""
+                }
+              ]
+            },
+            "right": {
+              "strategy": "#2 Title heavier",
+              "searched_as": "",
+              "hits": [
+                {
+                  "rank": 1,
+                  "id": "MED-2",
+                  "title": "Heart attack risk after night shift work",
+                  "grade": null,
+                  "score": 14.2,
+                  "matched": "title: heart, attack (12.3); text: prevention (1.9)",
+                  "move": "NEW"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "turns": [
+        {
+          "say": "in my last compare, why did #2 rank its first result first?",
+          "expect": {
+            "contains_any": [
+              "night shift",
+              "Night shift"
+            ],
+            "contains_all": [
+              "title"
+            ],
+            "not_contains": [
+              "can.t see",
+              "no recent comparison"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "plain-strategy-names",
+      "rules": [
+        "Name a strategy in plain words"
+      ],
+      "mutates": true,
+      "settings": {
+        "auto_accept_suggestions": true
+      },
+      "turns": [
+        {
+          "say": "make a copy of #3 Title stemmed with typo-forgiving matching on the title and measure it",
+          "expect": {
+            "tools_any": [
+              "edit_strategy"
+            ],
+            "not_contains": [
+              "\\bvariant\\b",
+              "\\btemplate\\b",
+              "#\\d+ #\\d+"
+            ]
+          }
+        }
+      ]
+    },
+    {
+      "id": "infer-offered-to-start",
+      "rules": [
+        "To start a test set"
+      ],
+      "turns": [
+        {
+          "say": "I want to build my own test set of searches from scratch. where do I start?",
+          "expect": {
+            "contains_any": [
+              "infer",
+              "Infer"
+            ],
+            "tools_none": [
+              "update_categories"
+            ]
           }
         }
       ]

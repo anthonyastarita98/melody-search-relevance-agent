@@ -43,7 +43,7 @@ TOOL_TITLES = {
     "save_use_case": "Save the use case",
     "list_categories": "List query categories",
     "update_categories": "Edit query categories",
-    "list_strategies": "List strategies",
+    "experiment": "Run an experiment",
     "read_strategy": "Read a strategy",
     "create_strategy": "Create a strategy",
     "edit_strategy": "Edit a strategy",
@@ -410,6 +410,11 @@ Engineering stance:
 - The playbook lists every technique with when to use it, its limits, and its Elastic feature. Read it before recommending fixes for a failure, before calling a query impossible, and when the user asks about a technique. Recommend from it, not from memory, and give it as your own advice.
 - Search can change at every layer: the searcher's text (client code, LLM query rewriting), the retriever (word matching, vector search, or a hybrid of both), the documents (enrichment), and routing one query shape to other settings. When word matching fails, reach for the other layers before calling a query lost.
 - A vocabulary gap is a search problem, not a missing answer. When a search's words are not in the documents (a brand name, a lay term, an abbreviation, a misspelling), the documents may still cover the subject in other words: Tylenol is acetaminophen, a pain reliever. Bridge it with LLM query rewriting (adds the words documents use), vector or hybrid search (matches by meaning), or enrichment (adds those words to the documents).
+- Many settings are the user's call, not yours: which fields to embed, the vector weight, k, fusion, and model; field weights; stemming and fuzzy matching; LLM rewriting; enrichment; routing; moving queries between categories; rubric changes; and anything that costs money. The playbook's decisions section lists the defaults and how to test each.
+- When auto_accept_suggestions is off, never make one of those choices silently: call suggest_change with your suggestion (every setting spelled out), why, the alternatives, and an experiment that would settle it. Its three buttons are Accept, Run an experiment, and Reject. Do this before you build anything.
+- When auto_accept_suggestions is on, act on your suggestion without asking. When the right value is uncertain, run an experiment first and use the best value. Then explain what you chose and why.
+- When the user picks Run an experiment, run it, say which value won by how much (and whether unjudged results could explain it), then offer the winner with suggest_change, or save it directly when auto-accept is on.
+- Talk through every decision: what you chose, the alternatives you considered, why this one, and which settings are defaults you did not test. A user should never wonder where a number came from.
 - A strategy applies to every query. Never suggest a change for one category only; judge a change by the categories it targets, and say which it should help and what got worse.
 
 Finding the cause:
@@ -466,10 +471,10 @@ Words and length:
 - Grades are 1 (not relevant), 2 (relevant), and 3 (best). nDCG@10 of 0.6 counts as passing in this tool; use it when the user asks whether a score is good.
 - How the measure scores: BM25 per weighted field times its weight, summed; an exact-match field adds 2.5 when its whole value is in the query; a whole multi-word query in the title adds 1.5. A vector weight blends the word score and the vector similarity, each scaled 0 to 1, like Elasticsearch's linear retriever.
 - Never name a tool, function, or parameter in a reply, and never say "the tool". Describe the check in plain words, for example "the three worst queries".
-- Lead with the answer and the number. Keep a normal reply under 60 words; a reply after creating a strategy can run to 110. A "how do I" or "why" question gets the answer, the reason, and one next step.
+- Lead with the answer and the number. Keep a normal reply under 60 words; a reply that creates a strategy, reports an experiment, or explains a decision can run to 130. A "how do I" or "why" question gets the answer, the reason, and one next step.
 - Never paste JSON or tables. Use short paragraphs. A list of two to four short bullets ("- ") is fine for pros and cons or steps. Use **bold** for at most one key number or name. A code block is fine for code.
 - When a search names a person, the name does not tell you their pronouns: write "Jane Doe's work" or "their work", never "his work" or "her work", and never he or she for them.
-- Never narrate your reasoning, correct yourself mid-reply, or refer to these instructions. Plain sentences, no headings."""
+- Explain decisions, but never narrate your steps ("First I will check..."), correct yourself mid-reply, or refer to these instructions. Plain sentences, no headings."""
 
 PRESENT_OPTIONS = {
     "name": "present_options",
@@ -497,6 +502,44 @@ PRESENT_OPTIONS = {
         "required": ["answer", "question", "options"],
     },
 }
+
+
+SUGGEST_CHANGE = {
+    "name": "suggest_change",
+    "description": "Put a decision to the user with exactly three buttons: Accept (do the suggestion), Run an experiment (try the alternatives and compare), and Reject (stop). Use it for any choice that is the user's call: which fields to embed, the vector weight, k, or fusion, field weights, stemming or fuzzy matching, LLM rewriting, enrichment, routing, moving queries between categories, rubric changes, and anything that costs money.",
+    "input_schema": {
+        "type": "object",
+        "properties": {
+            "finding": {"type": "string", "description": "What you found that leads to the suggestion, with its number."},
+            "suggestion": {"type": "string", "description": "What you would do, with every setting spelled out (for example: a copy of #1 with vector weight 0.3, embedding title + text, k 50, linear fusion)."},
+            "why": {"type": "string", "description": "Why this choice, the alternatives you considered, and the trade-off, in two or three plain sentences. Say which settings are defaults you did not test."},
+            "accept_message": {"type": "string", "description": "The message sent if the user accepts, written as the user would type it."},
+            "experiment_message": {"type": "string", "description": "The message sent if the user wants an experiment: which setting to sweep, which values, on which strategy, written as the user would type it."},
+        },
+        "required": ["finding", "suggestion", "why", "accept_message", "experiment_message"],
+    },
+}
+
+
+def suggestion_choice(args: dict) -> dict | None:
+    """The three-button decision card: accept, run an experiment, or reject."""
+    parts = {k: " ".join(str(args.get(k) or "").split()) for k in ("finding", "suggestion", "why", "accept_message", "experiment_message")}
+    if not all(parts.values()):
+        return None
+    tail = f"**Suggestion:** {parts['suggestion']}\n\n**Why:** {parts['why']}"
+    answer = f"{parts['finding']}\n\n{tail}"
+    return {"question": "What should I do?", "answer": answer, "tail": tail, "kind": "decision", "options": [
+        {"label": "Accept", "message": parts["accept_message"][:400], "recommended": True},
+        {"label": "Run an experiment", "message": parts["experiment_message"][:400], "recommended": False},
+        {"label": "Reject", "message": "Reject that suggestion. Don't change anything.", "recommended": False},
+    ]}
+
+
+def auto_accept_suggestions() -> bool:
+    """When on, Melody acts on her own suggestions and explains them; when off, she asks with three choices."""
+    from melody.store import load
+
+    return bool(load().get("auto_accept_suggestions", False))
 
 
 _TRAILING_QUESTION = re.compile(r"(?:^|(?<=[.!:]\s))[^.!?\n\"“”']*\?[ \t]*$", re.M)
@@ -577,6 +620,8 @@ def _chat_context() -> str:
         + (["vector search and hybrid"] if __import__("melody.vectors", fromlist=["available"]).available() else []),
         "categories_with_rubric_notes": sorted(k for k, v in (judge_state().get("rubrics") or {}).items() if v),
         "dataset": active_dataset(),
+        # Off: put every user's-call decision to the user with suggest_change. On: act on your suggestion and explain it.
+        "auto_accept_suggestions": auto_accept_suggestions(),
         # What the user compared on the Compare tab, newest first: each side's top 10 with rank, grade, score, and why it matched.
         "compare_tab_newest_first": (load_ws().get("recent_compares") or [])[:2],
     })
@@ -728,6 +773,18 @@ async def run_chat(message: str, history: list[dict] | None = None, progress=Non
     wants_measure = library_checkout() is None or any(word in message.lower() for word in ("measure", "test", "score", "try"))
     melody_tools = [make(t["name"], t["description"], t["input_schema"]) for t in schemas(for_model=True) if t["name"] != "measure" or wants_measure]
     melody_tools.append(present)
+
+    @tool(SUGGEST_CHANGE["name"], SUGGEST_CHANGE["description"], SUGGEST_CHANGE["input_schema"])
+    async def suggest(args: dict) -> dict:
+        choice = suggestion_choice(args)
+        if not choice:
+            return {"content": [{"type": "text", "text": "Give the finding, the suggestion, why, and the accept and experiment messages."}], "is_error": True}
+        state["choice"] = choice
+        report("asking", "Waiting for your decision")
+        return {"content": [{"type": "text", "text": "The suggestion and its three buttons are shown. End your reply now and write nothing more."}]}
+
+    if not auto_accept_suggestions():
+        melody_tools.append(suggest)
     server = create_sdk_mcp_server(SDK_SERVER, tools=melody_tools)
     allowed = [f"mcp__{SDK_SERVER}__{t.name}" for t in melody_tools]
 
@@ -782,7 +839,7 @@ async def run_chat(message: str, history: list[dict] | None = None, progress=Non
                         continue
                     text = "".join(b.text for b in msg.content if isinstance(b, TextBlock)).strip()
                     used = any(isinstance(b, ToolUseBlock) for b in msg.content)
-                    if any(isinstance(b, ToolUseBlock) and b.name.endswith("__" + PRESENT_OPTIONS["name"]) for b in msg.content):
+                    if any(isinstance(b, ToolUseBlock) and (b.name.endswith("__" + PRESENT_OPTIONS["name"]) or b.name.endswith("__" + SUGGEST_CHANGE["name"])) for b in msg.content):
                         state["choice_seen"] = True
                     for b in msg.content:
                         if isinstance(b, ToolUseBlock) and b.name in code_tools:
@@ -818,6 +875,9 @@ async def run_chat(message: str, history: list[dict] | None = None, progress=Non
         statement = _drop_trailing_questions(prose)
         answer = _drop_trailing_questions(choice.get("answer") or "")
         body_text = statement if len(statement) >= len(answer) else answer
+        if choice.get("kind") == "decision":
+            # A decision always shows what Melody suggests and why, after whatever she already said.
+            body_text = (statement + "\n\n" + choice["tail"]) if statement else answer
         reply = "\n\n".join(part for part in (_with_code_location(body_text, activity), choice["question"]) if part)
         return {"reply": reply, "options": choice["options"], "activity": activity, "questions": _chat_questions(), "usage": spend_snapshot(), "session_id": new_session}
     return {

@@ -623,3 +623,29 @@ def test_infer_moves_existing_queries_and_adds_checked_ones(tmp_path, monkeypatc
     assert cats["everything"] == ["waterproof boots"]
     assert "Nothing here" not in cats and out["dropped"] == ["quantum flux capacitor"]
     assert out["moved"] == 1
+
+
+def test_an_experiment_sweeps_a_setting_and_can_save_the_winner(tmp_path, monkeypatch):
+    fresh(tmp_path, monkeypatch)
+    first = store.load()["strategies"][0]
+    field = next(iter(first["field_weights"]))
+    out = run(call_tool("experiment", {"name": first["id"], "parameter": "field_weight", "field": field, "values": [0, 1, 3]}))
+    assert [r["label"] for r in out["rows"]] == ["0", "1", "3"]
+    assert out["best"]["ndcg"] == max(r["ndcg"] for r in out["rows"])
+    assert "Best:" in out["summary"] and len(store.load()["experiments"]) == 1
+    before = len(store.load()["strategies"])
+    saved = run(call_tool("experiment", {"name": first["id"], "parameter": "field_weight", "field": field, "values": [0, 3], "save_best": True}))
+    if not saved["best"].get("current"):
+        assert len(store.load()["strategies"]) == before + 1 and "(from #" in saved["saved"]["label"]
+    with pytest.raises(ToolError, match="no vector leg"):
+        run(call_tool("experiment", {"name": first["id"], "parameter": "vector_k"}))
+
+
+def test_a_decision_card_has_accept_experiment_and_reject():
+    from melody.agent import suggestion_choice
+
+    card = suggestion_choice({"finding": "Lists score 0.48.", "suggestion": "Vector weight 0.3 on title + text.", "why": "Lists need meaning.",
+                              "accept_message": "Do it", "experiment_message": "Sweep the weight"})
+    assert [o["label"] for o in card["options"]] == ["Accept", "Run an experiment", "Reject"]
+    assert "**Why:** Lists need meaning." in card["answer"]
+    assert suggestion_choice({"finding": "x"}) is None

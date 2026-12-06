@@ -139,7 +139,22 @@ def hybrid(ranked: list[dict], vector: dict[str, float], weight: float) -> list[
     return out
 
 
-def score_products(query: str, products: list[dict], weights: dict[str, float], exact_fields: list[str] | None = None, stats: dict | None = None, title_field: str = "title", analysis: dict | None = None, vector: dict[str, float] | None = None, vector_weight: float = 0.0) -> list[dict]:
+RRF_RANK_CONSTANT = 60
+
+
+def rrf(ranked: list[dict], vector: dict[str, float], window: int) -> list[dict]:
+    """Reciprocal rank fusion, like Elasticsearch's rrf retriever: 1 / (60 + rank) from each leg, summed. Scores are
+    ignored, only ranks count, so there is no weight to tune. Each leg contributes its top `window` documents."""
+    words = [str(r["id"]) for r in sorted(ranked, key=lambda r: (-r["score"], str(r["id"]))) if r["score"] > 0][:window]
+    meaning = sorted(vector, key=lambda d: -vector[d])[:window]
+    fused: dict[str, float] = {}
+    for leg in (words, meaning):
+        for n, doc in enumerate(leg, start=1):
+            fused[doc] = fused.get(doc, 0.0) + 1.0 / (RRF_RANK_CONSTANT + n)
+    return [{**row, "score": round(fused.get(str(row["id"]), 0.0), 6)} for row in ranked]
+
+
+def score_products(query: str, products: list[dict], weights: dict[str, float], exact_fields: list[str] | None = None, stats: dict | None = None, title_field: str = "title", analysis: dict | None = None, vector: dict[str, float] | None = None, vector_weight: float = 0.0, fusion: str = "linear", window: int = 50) -> list[dict]:
     exact_fields = exact_fields or []
     analysis = analysis or {}
     query_tokens = tokens(query)
@@ -168,7 +183,7 @@ def score_products(query: str, products: list[dict], weights: dict[str, float], 
             score += 1.5
         ranked.append({**product, "score": round(score, 4)})
     if vector_weight and vector is not None:
-        ranked = hybrid(ranked, vector, vector_weight)
+        ranked = rrf(ranked, vector, window) if fusion == "rrf" else hybrid(ranked, vector, vector_weight)
     ranked.sort(key=lambda row: (-row["score"], row["id"]))
     for rank, row in enumerate(ranked, start=1):
         row["rank"] = rank

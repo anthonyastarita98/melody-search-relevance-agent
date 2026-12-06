@@ -107,6 +107,28 @@ def check(expect: dict, result: dict) -> list[str]:
 
 async def run_case(case: dict) -> dict:
     from melody.agent import run_chat
+    from melody.store import load, save
+
+    # A case may set workspace settings for itself (for example auto_accept_suggestions); they are reset after.
+    data = load()
+    previous = {key: data.get(key) for key in (case.get("settings") or {})}
+    data.update(case.get("settings") or {})
+    save(data)
+    try:
+        return await _run_turns(case)
+    finally:
+        if previous:
+            data = load()
+            for key, value in previous.items():
+                if value is None:
+                    data.pop(key, None)
+                else:
+                    data[key] = value
+            save(data)
+
+
+async def _run_turns(case: dict) -> dict:
+    from melody.agent import run_chat
 
     history: list[dict] = []
     session = ""

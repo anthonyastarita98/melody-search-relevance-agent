@@ -594,7 +594,8 @@ def _route_bodies() -> dict:
         weights = {k: float(v) for k, v in (row.get("field_weights") or {}).items() if isinstance(v, (int, float))}
         fuzzy = [f for f, options in (row.get("analysis") or {}).items() if "fuzzy" in (options or [])]
         if row.get("number"):
-            out[f"#{row['number']}"] = search_body("{{query}}", weights, fuzzy_fields=fuzzy, vector_weight=_vector_weight(row))
+            out[f"#{row['number']}"] = search_body("{{query}}", weights, fuzzy_fields=fuzzy, vector_weight=_vector_weight(row),
+                                                   vector_k=int(row.get("vector_k") or 50), fusion=row.get("vector_fusion") or "linear")
     return out
 
 
@@ -637,11 +638,13 @@ def rewrite(original: str, prepared: str) -> str:
 '''
 
 
-def _vector_block(on: bool) -> str:
+def _vector_block(on: bool, model: str = "") -> str:
     """The query embedding step for api.py: the same model that embedded the index."""
     if not on:
         return 'def embed(text: str) -> list:\n    raise RuntimeError("This strategy has no vector leg.")\n'
-    from melody.vectors import MODEL_NAME
+    from melody.vectors import MODEL_NAME as DEFAULT_MODEL
+
+    MODEL_NAME = model or DEFAULT_MODEL
 
     return f'''# Vector leg: the query is embedded with the model that embedded the index ({MODEL_NAME}).
 # Needs the sentence-transformers package. Another model needs the index re-embedded too.
@@ -665,7 +668,7 @@ def _strategy_api(strategy: dict, existing: str) -> str:
     weights = strategy.get("field_weights") or {}
     fuzzy = [f for f, options in (strategy.get("analysis") or {}).items() if "fuzzy" in (options or [])]
     query = search_body("{{query}}", {key: float(value) for key, value in weights.items() if isinstance(value, (int, float))}, fuzzy_fields=fuzzy,
-                        vector_weight=_vector_weight(strategy))
+                        vector_weight=_vector_weight(strategy), vector_k=int(strategy.get("vector_k") or 50), fusion=strategy.get("vector_fusion") or "linear")
     expand = _expand_function(strategy, existing)
     uses_vectors = _vector_weight(strategy) > 0 or any(_vector_weight(r) for r in load().get("strategies") or [])
     uses_rewrite = bool(strategy.get("llm_rewrite"))
@@ -682,7 +685,7 @@ from fastapi import FastAPI, Query
 
 {expand}
 {_rewrite_block(uses_rewrite)}
-{_vector_block(uses_vectors)}
+{_vector_block(uses_vectors, strategy.get("vector_model") or "")}
 QUERY = {json.dumps(query, indent=2)}
 
 # expand() may return {{"text": ..., "strategy": "#2"}} to use another strategy's query. Their bodies are here.
@@ -1050,7 +1053,10 @@ def strategy_index_inputs(strategy: dict) -> dict:
         from melody import vectors as vec
 
         if vec.available():
-            vectors = vec.vectors_by_id(products, get_document_schema())
+            from melody.tools import vector_settings
+
+            v = vector_settings(strategy)
+            vectors = vec.vectors_by_id(products, get_document_schema(), v["fields"], v["model"])
     return {"products": products, "extra_fields": extra, "vectors": vectors}
 
 

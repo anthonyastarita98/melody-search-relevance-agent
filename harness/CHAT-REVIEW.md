@@ -231,3 +231,17 @@ Total model spend for the session: about $0.17.
   - The model's own "(recommended)" is stripped from button labels.
 - **Artifacts**: Strategy library is listed first.
 - **Infer from documents** asks for 10 to 12 categories from a checklist of shapes, and moves existing queries into the narrower ones (labels kept). On DBpedia: 15 categories, 101 queries moved, 54 new searches added, 6 left out. People, places, organizations, works, misspellings, acronyms, single words, foreign titles, and number queries are now separate. Duplicate names are merged and names use sentence case.
+
+## Round 12 (2026-12-06): decisions are the user's call; experiments; vector settings
+
+- **How #5 was made**: its vector weight of 0.3 was Melody's guess, following a prompt hint. The fields (title + text, joined), k 50 with 100 candidates, linear fusion, and the model were hard-coded and never shown to the user.
+- **Vector settings per strategy**: `vector_fields`, `vector_k`, `vector_fusion` (linear or RRF), `vector_model`, and `vector_weight`. They are measured locally and shipped to the Elasticsearch body (linear or rrf retriever), the index embedding, and api.py.
+- **Experiment tool**: sweeps one setting on unsaved copies (vector weight, fields, k, fusion, model, a field weight, stem, fuzzy, exact, or LLM rewriting). It reports each value's score, the winner's biggest category gain and loss, and an unjudged-bias warning. `save_best` forks the winner and measures it. `list_strategies` was folded into `read_strategy` to stay within 30 tools.
+- **Auto-accept toggle** in the chat header, off by default. When off, `suggest_change` shows the finding, a Suggestion with every setting spelled out, and Why (the alternatives, plus which settings are untested defaults), with three buttons: Accept, Run an experiment, Reject. When on, Melody acts, runs experiments when unsure, and explains her choice.
+- **Talking through decisions**: a rule that she says what she chose, the alternatives, why, and which values are defaults. Decision replies may run to 130 words. A bug that dropped the Suggestion and Why text from the card is fixed.
+- **Docs**: playbook §14 lists the user's decisions with their defaults, trade-offs, and the experiment that settles each, plus how to read an experiment. knowledge.txt gains "Suggest; let the owner decide."
+- **Played (DBpedia)**:
+  - A sweep of #5's vector weight found 0.5 best (Lists 0.564 to 0.602, overall 0.698 to 0.710). Foreign titles dropped 0.108, and 48 more results were unjudged. This was offered as a decision.
+  - "Add vector search to #2" produced a full decision card. Accepting it built #6 at 0.629.
+- **Prompt tests**: 38 cases, 58 of 58 rules guarded. 35 of 38 passed on the first run; the 3 failures were stale or narrow tests, now fixed and passing 3 of 3.
+- **Known slow spot**: the first scoring after a server restart takes about 80 s on DBpedia (pure-Python BM25 over 2,852 documents × 210 queries × 6 strategies), then 0.9 s.
