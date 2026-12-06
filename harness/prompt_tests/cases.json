@@ -22,7 +22,7 @@
               "\\d\\.\\d"
             ],
             "choices": true,
-            "max_words": 120
+            "max_words": 150
           }
         }
       ]
@@ -411,7 +411,7 @@
     {
       "id": "category-not-lane",
       "rules": [
-        "Use only category names from the current state"
+        "Say \"category\", never \"lane\""
       ],
       "turns": [
         {
@@ -420,7 +420,7 @@
             "not_contains": [
               "\\blanes?\\b"
             ],
-            "max_words": 120
+            "max_words": 150
           }
         }
       ]

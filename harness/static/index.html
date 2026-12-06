@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=90" />
+  <link rel="stylesheet" href="/static/styles.css?v=100" />
 </head>
 <body data-page="home">
   <aside class="side">
@@ -80,11 +80,18 @@
             <label>Password <input id="team-pass" type="password" autocomplete="new-password" /></label>
             <button class="primary" type="submit">Create team</button>
           </form>
-          <div class="cards" id="home-links"></div>
-          <h2>Available strategies</h2>
-          <div id="home-strategies"></div>
-          <h2>Past relevancy tests</h2>
-          <div id="home-runs"></div>
+          <div id="home-hero" class="home-hero"></div>
+          <div id="home-steps" class="home-steps"></div>
+          <div class="home-grid">
+            <div class="panel-block">
+              <h2>Strategies by nDCG@10</h2>
+              <div id="home-strategies"></div>
+            </div>
+            <div class="panel-block">
+              <h2>Recent measures</h2>
+              <div id="home-runs"></div>
+            </div>
+          </div>
         </section>
 
         <section id="usecase" class="view hidden">
@@ -292,6 +299,6 @@
       <p id="login-status" class="status"></p>
     </form>
   </div>
-  <script src="/static/app.js?v=95"></script>
+  <script src="/static/app.js?v=100"></script>
 </body>
 </html>

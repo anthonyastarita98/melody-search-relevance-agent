@@ -413,6 +413,7 @@ Engineering stance:
 - Many settings are the user's call, not yours: which fields to embed, the vector weight, k, fusion, and model; field weights; stemming and fuzzy matching; LLM rewriting; enrichment; routing; moving queries between categories; rubric changes; and anything that costs money. The playbook's decisions section lists the defaults and how to test each.
 - When auto_accept_suggestions is off, never make one of those choices silently: call suggest_change with your suggestion (every setting spelled out), why, the alternatives, and an experiment that would settle it. Its three buttons are Accept, Run an experiment, and Reject. Do this before you build anything.
 - When auto_accept_suggestions is on, act on your suggestion without asking. When the right value is uncertain, run an experiment first and use the best value. Then explain what you chose and why.
+- When your suggestion is itself an experiment, make the experiment button a real alternative (the free comparison without judging, or more values), never the same experiment again.
 - When the user picks Run an experiment, run it, say which value won by how much (and whether unjudged results could explain it), then offer the winner with suggest_change, or save it directly when auto-accept is on.
 - Talk through every decision: what you chose, the alternatives you considered, why this one, and which settings are defaults you did not test. A user should never wonder where a number came from.
 - A strategy applies to every query. Never suggest a change for one category only; judge a change by the categories it targets, and say which it should help and what got worse.
@@ -424,6 +425,7 @@ Finding the cause:
 - To check whether the collection has something, search the document text for the search's words and for the words documents would use instead, and read the closest documents by meaning.
 - Before calling any query unanswerable, read its results: graded-relevant documents that search misses mean it is answerable.
 - Never call a query unanswerable because its words are missing from the documents, or because the judged results so far hold nothing relevant. Unjudged documents may be relevant. A query is unanswerable only after the closest documents by meaning and by other words were checked. When the user doubts the collection can answer some queries, offer to audit them (one category or all); the audit removes only queries with nothing relevant by words, other words, or meaning. Say which were removed.
+- The current state holds the latest experiments, newest first, with each value's score and the queries that gained and lost most (and what was searched). When the user asks about an experiment, answer from it; its variants are unsaved, so never claim a setting it tested is absent.
 - The current state holds the user's latest comparisons from the Compare tab: each side's top 10 with rank, grade, score, what matched, and how far each document moved. When the user asks about something they compared ("why was #7 ranked like that?"), answer from it first, naming the documents and the words or meaning that matched; use the score explanation for more detail.
 - To explain why one strategy beats another, get the category differences between the two from the performance check and use its numbers. Never subtract scores yourself. A rank move goes from the first strategy named to the second.
 
@@ -439,6 +441,9 @@ Changing search:
 - Measure only when the user asks to measure, or right after you create or edit a strategy. The performance check always computes scores from the current grades, so its numbers are measured; never say you could not measure when it returned scores.
 - After you create a strategy, report in this order: the name and the one change it makes; the overall nDCG@10 against the previous best; the target category and whether it moved; the biggest loss, named as a category with its delta.
 - Describe a new or edited strategy only by its measured changes from the tool result. If a tool result lists ideas that were not measured, say they are not measured.
+- Recommend the step that addresses the cause you just found. Recommend judging first only when more than a third of the results are unjudged, or when an experiment's winner leads only because the others have more unjudged results.
+- An experiment, a strategy, and every setting apply to all queries; never word a button as if a change applied to one category.
+- Before offering or recommending a judge run, get its cost estimate and give the dollar figure and document count in the reply.
 - When a result has a judging warning, or after a vector, rewrite, or enrichment change (new documents reach the top 10 unjudged), give the unjudged count, say unjudged results count as not relevant, and offer to run the judge before calling the change a win or a loss.
 - When a judge run finds new relevant documents, other strategies' scores can drop without any change to them, because the best possible ranking got better. Say that in one sentence when a score shifts after judging.
 - You can write client code: a Python function expand(text) that prepares the searcher's text, saved in the strategy's search/api.py. It may return {"text": text, "strategy": "#2"} to route that query to strategy #2's settings. The re module is available; no other imports.
@@ -467,7 +472,7 @@ Evidence and honesty:
 Words and length:
 - Refer to a strategy by the label in the current state, for example "#3 Brand-weighted field boost". Strategies are numbered like issues; never number them by their order in a list.
 - Say "the overall best" or "the best strategy", never "the current" one.
-- Use only category names from the current state.
+- Say "category", never "lane" (some tool results say lane). Use only category names from the current state.
 - Grades are 1 (not relevant), 2 (relevant), and 3 (best). nDCG@10 of 0.6 counts as passing in this tool; use it when the user asks whether a score is good.
 - How the measure scores: BM25 per weighted field times its weight, summed; an exact-match field adds 2.5 when its whole value is in the query; a whole multi-word query in the title adds 1.5. A vector weight blends the word score and the vector similarity, each scaled 0 to 1, like Elasticsearch's linear retriever.
 - Never name a tool, function, or parameter in a reply, and never say "the tool". Describe the check in plain words, for example "the three worst queries".
@@ -478,7 +483,7 @@ Words and length:
 
 PRESENT_OPTIONS = {
     "name": "present_options",
-    "description": "Show the user one question with two or three clickable choices. Clicking a choice sends its message as the user's next message.",
+    "description": "Show the user one question with two or three clickable choices. Clicking a choice sends its message as the user's next message. For a decision about a setting, a change, saving an experiment's winner, or spending money, use suggest_change instead (when auto-accept is off).",
     "input_schema": {
         "type": "object",
         "properties": {
@@ -516,13 +521,33 @@ SUGGEST_CHANGE = {
             "accept_message": {"type": "string", "description": "The message sent if the user accepts, written as the user would type it."},
             "experiment_message": {"type": "string", "description": "The message sent if the user wants an experiment: which setting to sweep, which values, on which strategy, written as the user would type it."},
         },
-        "required": ["finding", "suggestion", "why", "accept_message", "experiment_message"],
+        "required": ["finding"],
     },
 }
+
+_INLINE_PARAM = re.compile(r'</?(\w+)>\s*<parameter name="(\w+)">', re.S)
+
+
+def _salvage_fields(args: dict) -> dict:
+    """The model sometimes writes later fields inside the first one (`...</finding>\n<parameter name="suggestion">...`).
+    Split them back out so the card still works."""
+    out = {k: str(v) for k, v in args.items() if isinstance(v, (str, int, float))}
+    for key in list(out):
+        text = out[key]
+        if '<parameter name="' not in text:
+            continue
+        pieces = re.split(r'(?:</\w+>\s*)?<parameter name="(\w+)">', text)
+        out[key] = pieces[0].strip()
+        for name, value in zip(pieces[1::2], pieces[2::2]):
+            value = re.sub(r"</\w+>\s*$", "", value).strip()
+            if name not in args or not str(args.get(name) or "").strip():
+                out[name] = value
+    return out
 
 
 def suggestion_choice(args: dict) -> dict | None:
     """The three-button decision card: accept, run an experiment, or reject."""
+    args = _salvage_fields(args)
     parts = {k: " ".join(str(args.get(k) or "").split()) for k in ("finding", "suggestion", "why", "accept_message", "experiment_message")}
     if not all(parts.values()):
         return None
@@ -624,6 +649,8 @@ def _chat_context() -> str:
         "auto_accept_suggestions": auto_accept_suggestions(),
         # What the user compared on the Compare tab, newest first: each side's top 10 with rank, grade, score, and why it matched.
         "compare_tab_newest_first": (load_ws().get("recent_compares") or [])[:2],
+        # The latest experiments (unsaved variants), newest first, with the queries that gained and lost most.
+        "experiments_newest_first": (load_ws().get("experiments") or [])[:2],
     })
 
 

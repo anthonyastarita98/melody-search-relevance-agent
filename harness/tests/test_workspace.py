@@ -649,3 +649,20 @@ def test_a_decision_card_has_accept_experiment_and_reject():
     assert [o["label"] for o in card["options"]] == ["Accept", "Run an experiment", "Reject"]
     assert "**Why:** Lists need meaning." in card["answer"]
     assert suggestion_choice({"finding": "x"}) is None
+
+
+def test_a_routed_search_uses_the_routed_strategys_rewriting(tmp_path, monkeypatch):
+    fresh(tmp_path, monkeypatch)
+    from melody import rewrite, tools
+
+    rows = store.load()
+    first, second = rows["strategies"][0], rows["strategies"][1]
+    first["llm_rewrite"] = True
+    first["client_expand"] = 'def expand(text):\n    if len(text.split()) == 1:\n        return {"text": text, "strategy": "#2"}\n    return text'
+    rows["rewrite_cache"] = {"version": rewrite.VERSION, "entries": {"boots": "footwear", "running shoes": "sneakers trainers"}}
+    store.save(rows)
+    store.save_categories([{"name": "q", "queries": ["boots", "running shoes"]}])
+    sent = {r["query"]: r for r in tools._queries_through_api(first["id"])}
+    assert sent["boots"]["routed_to"] == second["id"]
+    assert "footwear" not in sent["boots"]["search_query"]  # #2 does not rewrite
+    assert sent["running shoes"]["search_query"] == "running shoes sneakers trainers"

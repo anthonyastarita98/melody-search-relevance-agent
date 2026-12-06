@@ -308,9 +308,30 @@ async def run(task_id: str, strategy_ids: list[str] | None) -> dict:
             data = load()
             data.setdefault("judge", {"questions": [], "rubrics": {}})["cost_per_document"] = round(spent / report["graded"], 8)
             save(data)
+            _remember_cost(round(spent / report["graded"], 8))
     finish(task_id, message)
     report["message"] = message
     return report
+
+
+async def judge_variants(chosen: list[dict]) -> dict:
+    """Grade the unjudged top-10 results of these strategies, saved or not (an experiment's variants), right away.
+    Grades are saved as LLM grades, the same as a judge run."""
+    products = load_example()["products"]
+    by_id = {str(p["id"]): p for p in products}
+    spend_before = float(spend_today().get("usd") or 0)
+    rows = _pool_rows(chosen)
+    graded = 0
+    for category in list_categories():
+        rubric = grading_rubric(category["name"])
+        for batch in _batches(list(category.get("queries") or []), rows, by_id):
+            for row in await _grade_batch(rubric, batch, by_id):
+                save_judgment(row["query"], str(row["id"]), row["grade"], source="llm")
+                graded += 1
+    spent = float(spend_today().get("usd") or 0) - spend_before
+    if graded and spent > 0:
+        _remember_cost(round(spent / graded, 8))
+    return {"graded": graded, "usd": round(spent, 4)}
 
 
 def queries_without_relevant() -> list[dict]:
@@ -332,6 +353,31 @@ def queries_without_relevant() -> list[dict]:
 
 
 _ESTIMATE_CACHE: dict = {"key": None, "value": None}
+THINKING_SHARE = 0.4  # share of the thinking budget a judge call uses, on average
+
+
+def _cost_file():
+    from melody.store import workspace_dir
+
+    return workspace_dir() / "judge_cost.json"
+
+
+def _remember_cost(per_document: float) -> None:
+    import json
+
+    try:
+        _cost_file().write_text(json.dumps({"cost_per_document": per_document}))
+    except OSError:
+        pass
+
+
+def _last_cost() -> float:
+    import json
+
+    try:
+        return float(json.loads(_cost_file().read_text()).get("cost_per_document") or 0)
+    except (OSError, ValueError):
+        return 0.0
 
 
 def _estimate_key() -> tuple:
@@ -386,10 +432,15 @@ def _estimate_now(chosen: list[dict] | None = None) -> dict:
             output_tokens += OUTPUT_TOKENS_PER_DOC * len(numbers)
     if not calls:
         return {"model": model, "calls": 0, "documents": 0, "usd": 0.0, "measured": False}
-    measured = float(judge_state().get("cost_per_document") or 0)
+    # Billed cost per document: this workspace's last run, else the last run in any workspace on this machine.
+    measured = float(judge_state().get("cost_per_document") or 0) or _last_cost()
     if measured:
         return {"model": model, "calls": calls, "documents": documents, "usd": round(measured * documents, 4), "measured": True}
+    from melody.agent import JUDGE_THINKING_TOKENS, JUDGE_THINKS
+
     input_tokens = input_chars / CHARS_PER_TOKEN
+    if JUDGE_THINKS:
+        output_tokens += calls * JUDGE_THINKING_TOKENS * THINKING_SHARE  # the judge thinks briefly before grading
     usd = (input_tokens / 1_000_000) * price_in + (output_tokens / 1_000_000) * price_out
     return {"model": model, "calls": calls, "documents": documents, "usd": round(usd, 4), "measured": False}
 
@@ -403,14 +454,18 @@ def _pool_rows(chosen: list[dict]) -> dict[str, list[str]]:
     from melody.tools import _fingerprint
 
     keys = {s["id"]: _fingerprint(s) for s in chosen}
+    from melody.tools import ranked_ids, routed, strategy_by_id
+
     for strategy in chosen:
-        for row in _queries_through_api(strategy["id"]):
+        # The strategy as given, so an experiment's unsaved variant is judged with its own settings.
+        for row in _queries_through_api(strategy["id"], strategy):
             judged = judged_by_query.get(row["query"], set())
             pool = result.setdefault(row["query"], [])
-            from melody.tools import ranked_ids
-
+            sid, text = routed(row.get("search_query") or row["query"])
+            target = strategy_by_id(sid) if sid and sid != strategy["id"] else strategy
+            key = keys[strategy["id"]] if target is strategy else _fingerprint(target)
             # Cached rankings: grading never reruns a search.
-            for doc, _score in ranked_ids(strategy, row.get("search_query") or row["query"], keys[strategy["id"]])[:POOL_DEPTH]:
+            for doc, _score in ranked_ids(target, text, key)[:POOL_DEPTH]:
                 if doc not in judged and doc not in pool:
                     pool.append(doc)
     return result

@@ -25,3 +25,4 @@ harness/data/workspace-*.json
 harness/data/spend.json
 harness/data/active_dataset.txt
 harness/prompt_tests/results/
+harness/data/judge_cost.json

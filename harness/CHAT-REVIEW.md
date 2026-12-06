@@ -258,3 +258,25 @@ Total model spend for the session: about $0.17.
   - The document matrix is remembered per document list.
 - **Same results**: 3,524 rankings across the three samples are identical before and after, and the strategy scores are unchanged (#5 0.698, #6 0.629).
 - **Timing**: a cold pass takes 16 s (plus 4 s of library import), and a warm pass under 1 s. The first chat reply after a restart takes 23 s instead of about 80 s, and the next took 5 s.
+
+## Round 14 (2026-12-06): cleaner Home; playing for decisions and guidance
+
+- **Home** rebuilt:
+  - A status card: the sample, the best strategy's nDCG@10 with a bar marking the 60% pass line, the weakest category, and counts of test queries, categories, strategies, judged share, and spend.
+  - Next steps worked out from the state: infer categories, run the judge, ask why the weakest category is weak, connect the library, compare the top two.
+  - A ranked strategy list with score bars and plain descriptions, plus the last five measures.
+  - The seven link cards are gone. Runs of deleted strategies say "(deleted)" instead of a raw id.
+- **Bugs found while playing (DBpedia)**:
+  - Melody couldn't give judge costs. Fix: the judge tool's `estimate` returns documents and dollars, falling back to the last billed cost from any workspace and counting thinking tokens. She must quote the figure before offering a run. 455 documents went from an estimated $0.01 to $0.04, against $0.02 billed.
+  - Experiments could only score, not judge their unsaved variants, so a winner could lead on unjudged results. Fix: `judge` grades every variant's unjudged top 10 first (`estimate` first). Rewriting on #5, judged on both sides: 0.731 against 0.698.
+  - Melody couldn't explain an experiment's losses. Fix: experiments return the queries that gained and lost most, with the text actually searched. Rewriting turns "Java" into island words plus programming words, and its score goes from 1.0 to 0.0.
+  - Experiments weren't in Melody's context, so a new chat said the drop "is not from rewriting". Fix: the latest two experiments go into the state.
+  - The decision card failed four times because the model wrote its later fields inside the first one. Fix: those fields are recovered, and only the finding is required.
+  - **Routing plus rewriting**: a search routed to another strategy still got the router's LLM rewrite. Fixed in measuring, Compare, Architecture, and api.py (ROUTE_REWRITE), with a regression test. The routed copy #7 went from 0.731 to 0.743, and single ambiguous words recovered to 0.893.
+  - The judge's candidate pool ignored routing. Fixed.
+  - "Lane" came back in replies after the half-rule was removed, because a tool's output says lane. The rule is restored.
+- **Guidance rules**:
+  - Recommend the fix for the cause just found, and judging only when more than a third of results are unjudged.
+  - Never word a change as applying to one category.
+  - When the suggestion is itself an experiment, the experiment button offers a real alternative.
+  - Use the decision card, not plain buttons, for decisions.

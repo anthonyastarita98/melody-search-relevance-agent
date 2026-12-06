@@ -1,7 +1,7 @@
 const state = { workspace: null, brands: [], session: { required: false, team_name: "This computer", admin: false } };
 
 const PAGE = {
-  home: ["Home", "Past relevancy tests and the rest of the engagement."],
+  home: ["Home", "Where this search stands, and what to do next."],
   usecase: ["Use case", "Saved on this machine and sent with every model call."],
   artifacts: ["Artifact repository", "Your repos (read-only), the strategy library Melody writes to, your judgment lists and query logs, and the cluster."],
   categories: ["Query categories", "Infer categories from the documents, then add your own."],
@@ -151,46 +151,87 @@ function fillUseCase(useCase) {
   }
 }
 
+let homeRender = 0;
+
 function renderHome() {
-  const links = [
-    ["usecase", "Use case", "Company, primary user, non-negotiables, documents, and intent profiles."],
-    ["artifacts", "Artifacts", "Checkouts, a dropped zip, and the cluster connection."],
-    ["categories", "Categories", "The queries Melody measures, grouped by query shape."],
-    ["performance", "Performance", "Average nDCG, grades 1 to 3, and points received."],
-    ["judging", "Judging", "The rubric, the LLM judge, and grades to check."],
-    ["compare", "Compare", "Two strategies, one query, facets when they help."],
-    ["architecture", "Architecture", "Flow, rendered query, index settings, and mapping."],
-  ];
-  $("home-links").innerHTML = links.map(([view, title, copy]) => `
-    <button type="button" class="stat link-card" data-jump="${view}">
-      <span>${escapeHtml(title)}</span>
-      <strong>${escapeHtml(copy)}</strong>
-    </button>`).join("");
-  $("home-links").querySelectorAll("[data-jump]").forEach((button) => {
-    button.addEventListener("click", () => show(button.dataset.jump));
-  });
-  const strategies = state.workspace.strategies || [];
-  $("home-strategies").innerHTML = strategies.length
-    ? strategies.map((strategy) => `
-      <article class="skill">
-        <header><span class="skill-name">Strategy</span><h2>${escapeHtml(strategyLabel(strategy))}</h2>${strategy.stale ? '<span class="stale-badge">Stale · measure again</span>' : ""}</header>
-        <div class="body">
-          <p>${escapeHtml(strategy.summary || "No summary yet.")}</p>
-        </div>
-      </article>`).join("")
-    : "<p class='hint'>No saved strategies yet.</p>";
-  const runs = state.workspace.runs || [];
-  $("home-runs").innerHTML = runs.length
-    ? `<table><thead><tr><th>When</th><th>Strategy</th><th>nDCG@10</th><th>Latency</th><th>Disk</th></tr></thead><tbody>
-        ${runs.map((run) => `<tr>
-          <td>${escapeHtml(run.created)}</td>
-          <td>${escapeHtml(strategyName(run.strategy_id) || run.strategy_name)}</td>
-          <td>${run.ndcg ?? "—"}</td>
-          <td>${run.latency_ms ?? "—"} ms</td>
-          <td>${escapeHtml(formatBytes(run.store_size))}</td>
-        </tr>`).join("")}
-      </tbody></table>`
-    : "<p class='hint'>No saved tests yet. Measure one from Performance.</p>";
+  const mine = ++homeRender;
+  Promise.all([
+    fetch("/api/performance").then((r) => r.json()),
+    fetch("/api/datasets").then((r) => r.json()),
+  ]).then(([report, info]) => {
+    if (mine !== homeRender) return;
+    drawHome(report, info);
+  }).catch(() => {});
+}
+
+function drawHome(report, info) {
+  const rows = report.strategies || [];
+  const best = rows[0];
+  const dataset = (info.datasets || []).find((d) => d.name === info.active) || {};
+  const categories = state.workspace.categories || [];
+  const queries = categories.reduce((n, c) => n + (c.queries || []).length, 0);
+  const sources = (best && best.sources) || {};
+  const judged = (sources.human || 0) + (sources.llm || 0) + (sources.confirmed || 0);
+  const top10 = judged + (sources.unjudged || 0);
+  const unjudgedShare = top10 ? (sources.unjudged || 0) / top10 : 0;
+  const score = best ? Number(best.ndcg) : 0;
+  const pct = Math.round(score * 1000) / 10;
+  const weakest = best ? [...(best.categories || [])].filter((c) => c.queries).sort((a, b) => a.ndcg - b.ndcg)[0] : null;
+  $("home-hero").innerHTML = `
+    <div class="hero-head">
+      <div>
+        <p class="hero-kicker">Sample use case</p>
+        <h2 class="hero-title">${escapeHtml(dataset.label || info.active || "")}</h2>
+        <p class="hint">${escapeHtml(dataset.description || "")}</p>
+      </div>
+      <button type="button" class="ghost" data-jump="usecase">Switch</button>
+    </div>
+    ${best ? `
+    <div class="hero-score">
+      <div class="hero-score-line"><span>Overall best: <strong>${escapeHtml(best.label)}</strong></span><strong class="hero-pct">${pct}%</strong></div>
+      <div class="score-track" title="nDCG@10. 60% passes."><div class="score-fill" style="width:${Math.min(100, pct)}%"></div><div class="score-pass"></div></div>
+      <p class="hint">nDCG@10 · ${score >= 0.6 ? "passing" : `${Math.round((0.6 - score) * 1000) / 10} points below the 60% pass line`}${weakest ? ` · weakest category: ${escapeHtml(weakest.category)} (${Math.round(weakest.ndcg * 1000) / 10}%)` : ""}</p>
+    </div>` : "<p class='hint'>No strategy measured yet.</p>"}
+    <div class="hero-stats">
+      <span><strong>${queries}</strong> test queries</span>
+      <span><strong>${categories.length}</strong> categories</span>
+      <span><strong>${rows.length}</strong> strategies</span>
+      <span><strong>${top10 ? Math.round((1 - unjudgedShare) * 100) : 0}%</strong> of top-10 results judged</span>
+      <span><strong>$${Number((report.spend || {}).usd || 0).toFixed(2)}</strong> spent today</span>
+    </div>`;
+  const steps = [];
+  if (categories.length < 10) steps.push(["Infer more query categories", `${categories.length} categories so far. Inferring adds query shapes the test is missing.`, "jump", "categories"]);
+  if (unjudgedShare > 0.25) steps.push(["Run the LLM judge", `${Math.round(unjudgedShare * 100)}% of the best strategy's top-10 results are unjudged and count as not relevant.`, "jump", "judging"]);
+  if (weakest && score < 0.9) steps.push([`Ask why ${weakest.category} is weak`, "Melody finds the failing queries, the cause, and the fixes to try.", "ask", `Why is the ${weakest.category} category weak, and what can we do about it?`]);
+  if (!((state.workspace.artifacts || {}).strategy_library || {}).value) steps.push(["Connect the strategy library", "Where each strategy's search code, your judgment lists, and query logs live.", "jump", "artifacts"]);
+  if (rows.length >= 2) steps.push(["Compare the top two strategies", `${rows[0].label} against ${rows[1].label}, side by side.`, "jump", "compare"]);
+  $("home-steps").innerHTML = `<h2>Next steps</h2><div class="step-list">${steps.slice(0, 4).map(([title, why, kind, target], n) => `
+    <button type="button" class="next-step" data-kind="${kind}" data-target="${escapeHtml(target)}">
+      <span class="step-n">${n + 1}</span><span class="step-body"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(why)}</span></span><span class="step-go">›</span>
+    </button>`).join("")}</div>`;
+  $("home-steps").querySelectorAll(".next-step").forEach((button) => button.addEventListener("click", () => {
+    if (button.dataset.kind === "jump") return show(button.dataset.target);
+    setChatHidden(false);
+    sendMessage(button.dataset.target);
+  }));
+  $("home-strategies").innerHTML = rows.length ? rows.slice(0, 6).map((row) => {
+    const value = Math.round(Number(row.ndcg) * 1000) / 10;
+    return `<button type="button" class="home-rank" data-open="${escapeHtml(row.id)}">
+      <span class="rank-name">${escapeHtml(row.label)}${row.stale ? ' <span class="stale-badge">stale</span>' : ""}</span>
+      <span class="rank-bar"><span style="width:${Math.min(100, value)}%;background:${ndcgColor(row.ndcg)}"></span></span>
+      <span class="rank-pct">${value}%</span>
+      <span class="rank-what">${escapeHtml(row.what_it_does || "")}</span>
+    </button>`;
+  }).join("") + (rows.length > 6 ? `<p class="hint">${rows.length - 6} more on the Performance page.</p>` : "") : "<p class='hint'>No saved strategies yet.</p>";
+  $("home-strategies").querySelectorAll(".home-rank").forEach((button) => button.addEventListener("click", () => {
+    show("performance");
+    setTimeout(() => { const card = $("perf-" + button.dataset.open); if (card) { card.open = true; card.scrollIntoView({ block: "start" }); } }, 600);
+  }));
+  const runs = [...(state.workspace.runs || [])].sort((a, b) => String(b.created).localeCompare(String(a.created))).slice(0, 5);
+  $("home-runs").innerHTML = runs.length ? `<ul class="run-list">${runs.map((run) => `
+    <li><span>${escapeHtml((state.workspace.strategies || []).some((x) => x.id === run.strategy_id) ? strategyName(run.strategy_id) : `${run.strategy_name || "A strategy"} (deleted)`)}</span><strong>${run.ndcg != null ? Math.round(run.ndcg * 1000) / 10 + "%" : "—"}</strong><span class="hint">${escapeHtml(new Date(run.created).toLocaleString([], { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}</span></li>`).join("")}</ul>`
+    : "<p class='hint'>No dated measures yet. Measure a strategy from Performance to keep a record.</p>";
+  $("home-hero").querySelectorAll("[data-jump]").forEach((button) => button.addEventListener("click", () => show(button.dataset.jump)));
 }
 
 async function loadImports() {

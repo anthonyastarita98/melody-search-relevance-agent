@@ -697,6 +697,8 @@ QUERY = {json.dumps(query, indent=2)}
 
 # expand() may return {{"text": ..., "strategy": "#2"}} to use another strategy's query. Their bodies are here.
 ROUTES = {json.dumps(_route_bodies(), indent=2)}
+# Whether each strategy rewrites with the LLM; a routed search follows the strategy it is routed to.
+ROUTE_REWRITE = {json.dumps({f"#{r['number']}": bool(r.get("llm_rewrite")) for r in load().get("strategies") or [] if r.get("number")})}
 
 app = FastAPI(title={json.dumps(strategy.get("name") or strategy.get("id"))})
 
@@ -711,7 +713,8 @@ def search(q: str) -> dict:
         route = str(prepared.get("strategy") or "")
         body = ROUTES.get(route, QUERY)
         prepared = prepared.get("text") or q
-    prepared = rewrite(q, prepared)
+    if not route or ROUTE_REWRITE.get(route, False):
+        prepared = rewrite(q, prepared)
     text = json.dumps(body).replace("{{{{query}}}}", json.dumps(prepared)[1:-1])
     if '"{{{{query_vector}}}}"' in text:
         text = text.replace('"{{{{query_vector}}}}"', json.dumps(embed(q)))

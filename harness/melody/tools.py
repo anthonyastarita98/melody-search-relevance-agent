@@ -390,8 +390,10 @@ def _queries_through_api(strategy_id: str, strategy: dict | None = None) -> list
             except Exception:
                 expanded, route = item["query"], ""
         target = _route_target(route) if route else ""
-        if saved is not None:
-            expanded = _with_rewrite(saved, item["query"], expanded)
+        # Rewriting belongs to the strategy that runs the search: a search routed elsewhere follows that strategy.
+        owner = strategy_by_id(target) if target and target != strategy_id else saved
+        if owner is not None:
+            expanded = _with_rewrite(owner, item["query"], expanded)
         if target and target != strategy_id:
             row["search_query"] = ROUTE_MARK + target + ROUTE_MARK + expanded
             row["routed_to"] = target
@@ -799,15 +801,25 @@ async def t_experiment(args: dict) -> dict:
 
     base = _match(args.get("name") or args.get("strategy_id") or "")
     parameter = args.get("parameter") or ""
-    result = await run_experiment(base, parameter, args.get("values") or None, (args.get("field") or "").strip(), args.get("fixed") or None)
+    judge = {True: "run", "true": "run", "run": "run", "estimate": "estimate"}.get(args.get("judge"), "")
+    result = await run_experiment(base, parameter, args.get("values") or None, (args.get("field") or "").strip(), args.get("fixed") or None, judge)
+    if "estimate" in result:
+        return result
     out = public(result)
     from melody.store import load, save
 
     data = load()
     data["experiments"] = ([{"at": _now(), "strategy": strategy_label(base), **{k: out[k] for k in ("parameter", "field", "summary")},
-                             "rows": [{k: r[k] for k in ("label", "ndcg", "unjudged", "current")} for r in out["rows"]]}]
+                             "rows": [{k: r[k] for k in ("label", "ndcg", "unjudged", "current")} for r in out["rows"]],
+                             "examples": out.get("examples") or {}}]
                            + (data.get("experiments") or []))[:10]
     save(data)
+    from melody.agent import auto_accept_suggestions
+
+    if not args.get("save_best") and not result["best"].get("current"):
+        out["next"] = ("Auto-accept is on: save the winner (run this experiment again with save_best) if its lead holds, and explain why."
+                       if auto_accept_suggestions() else
+                       "Put the winner to the user with suggest_change: the suggestion is to save it as a new strategy (accept_message asks to rerun this experiment with save_best), the experiment option narrows the values or judges the winner first, and why names the biggest loss and the unjudged difference.")
     if args.get("save_best") in (True, "true", "yes", 1):
         best = result["best"]
         if best.get("current"):
@@ -1278,12 +1290,12 @@ def _client_search(strategy: dict, query: str) -> tuple[dict, str, str]:
     except Exception as exc:
         return strategy, query, f"Client code failed, so the query was searched as typed ({exc})."
     coded = text
-    text = _with_rewrite(strategy, query, text)
     target = strategy
     if route:
         sid = _route_target(route)
         if sid and sid != strategy["id"]:
             target = strategy_by_id(sid)
+    text = _with_rewrite(target, query, text)  # the routed strategy's rewriting, not the router's
     parts = []
     if coded != query:
         parts.append(f"changed the search to '{coded}'")
@@ -1337,12 +1349,12 @@ def search_steps(strategy: dict, query: str) -> dict:
         sid = _route_target(route)
         if sid and sid != strategy["id"]:
             target = strategy_by_id(sid)
-    final = _with_rewrite(strategy, query, coded)
+    final = _with_rewrite(target, query, coded)
     added = final[len(coded):].strip() if final != coded else ""
     has_code = (strategy.get("client_expand") or "").strip() not in ("", 'return text or ""', "return text")
     return {"typed": query, "has_client_code": has_code, "client_note": strategy.get("client_note") or "", "after_client_code": coded,
             "client_error": error, "routed_to": strategy_label(target) if target is not strategy else "",
-            "llm_rewrite": uses_rewrite(strategy), "rewrite_added": added, "rewrite_cached": uses_rewrite(strategy) and __import__("melody.rewrite", fromlist=["expansion"]).expansion(query) is not None,
+            "llm_rewrite": uses_rewrite(target), "rewrite_added": added, "rewrite_cached": uses_rewrite(target) and __import__("melody.rewrite", fromlist=["expansion"]).expansion(query) is not None,
             "final_text": final, "target": target}
 
 
@@ -2141,8 +2153,15 @@ def _open_pr(slot: str) -> dict:
 # ---------------------------------------------------------------- judge (delegated)
 
 async def t_judge_run(args: dict) -> dict:
-    from melody.judge import start_judge
+    from melody.judge import _estimate_now, start_judge
 
+    if args.get("estimate") in (True, "true", "yes", 1):
+        chosen = [_match(args["strategy"])] if args.get("strategy") else None
+        est = _estimate_now(chosen)
+        who = strategy_label(chosen[0]) if chosen else "every strategy"
+        if not est.get("documents"):
+            return {**est, "summary": f"Nothing to judge for {who}: every top-10 result already has a grade."}
+        return {**est, "summary": f"Judging {who} would grade {est['documents']} documents in {est['calls']} calls, about ${est['usd']:.2f} with {est['model']}" + (" (from billed cost per document)." if est.get("measured") else " (estimated from token prices).")}
     return start_judge(args.get("strategy") or None)
 
 
@@ -2192,6 +2211,7 @@ TOOLS: dict[str, dict[str, Any]] = {
             "field": {"type": "string", "description": "The field for field_weight, stem, fuzzy, or exact."},
             "fixed": {"type": "object", "description": "Settings applied to every variant before the sweep."},
             "save_best": {"type": "boolean", "description": "Save the best variant as a new strategy and measure it."},
+            "judge": {"type": "string", "enum": ["estimate", "run"], "description": "estimate: the cost of grading every variant's unjudged top-10 results, running nothing. run: grade them first, so no variant wins only because others have unjudged results. Costs money; give the estimate first."},
             "new_name": {"type": "string", "description": "A plain name for the saved winner."},
         }, ["name", "parameter"]),
         "run": t_experiment,
@@ -2318,8 +2338,8 @@ TOOLS: dict[str, dict[str, Any]] = {
         "run": t_schema,
     },
     "judge_run": {
-        "description": "Run the LLM judge over unjudged results in the top 10, for every strategy or one chosen strategy. It grades with the general rubric plus any category notes, and never asks rubric questions first. Runs in the background; progress appears in chat.",
-        "schema": _schema({"strategy": _NAME}),
+        "description": "Run the LLM judge over unjudged results in the top 10, for every strategy or one chosen strategy. It grades with the general rubric plus any category notes, and never asks rubric questions first. Runs in the background; progress appears in chat. estimate true returns how many documents it would grade and the dollar cost, and runs nothing.",
+        "schema": _schema({"strategy": _NAME, "estimate": {"type": "boolean", "description": "True: only report the cost and document count."}}),
         "run": t_judge_run,
     },
     "judgments": {

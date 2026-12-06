@@ -793,3 +793,42 @@ button.busy::after { content: ""; position: absolute; right: 10px; top: 50%; wid
 .chat-options.decision .chat-option:nth-child(2) { background: linear-gradient(90deg, #f1f6ff, #f7f1ff); }
 .chat-options.decision .chat-option:nth-child(3) { color: var(--muted); }
 .chat-options.decision .chat-option.recommended::after { content: none; }
+
+/* Home: where this search stands, then what to do next */
+.home-hero { background: #fff; border: 1px solid var(--line); border-radius: 14px; padding: 18px 20px; margin-bottom: 14px; position: relative; overflow: hidden; }
+.home-hero::before { content: ""; position: absolute; inset: 0 0 auto 0; height: 4px; background: linear-gradient(90deg, #ff5f5c, #ac85b6, #3a8cf5); }
+.hero-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 12px; }
+.hero-head .ghost { width: auto; }
+.hero-kicker { margin: 0; font-size: 11px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
+.hero-title { margin: 2px 0 4px; font-size: 22px; }
+.hero-score { margin: 14px 0 6px; }
+.hero-score-line { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; font-size: 14px; }
+.hero-pct { font-size: 26px; font-family: Outfit, Inter, sans-serif; background: linear-gradient(90deg, #ff5f5c, #3a8cf5); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.score-track { position: relative; height: 10px; border-radius: 999px; background: #eef0f5; margin: 8px 0 6px; }
+.score-fill { height: 100%; border-radius: 999px; background: linear-gradient(90deg, #ff5f5c, #ac85b6, #3a8cf5); }
+.score-pass { position: absolute; left: 60%; top: -4px; bottom: -4px; width: 2px; background: #1a1c21; opacity: 0.35; }
+.hero-stats { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.hero-stats span { font-size: 12.5px; background: var(--bg); border-radius: 999px; padding: 4px 10px; color: var(--muted); }
+.hero-stats strong { color: var(--ink); }
+.home-steps h2 { margin: 6px 0 8px; }
+.step-list { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 10px; margin-bottom: 14px; }
+.next-step { display: flex; align-items: center; gap: 10px; text-align: left; background: #fff; border: 1px solid var(--line); border-radius: 12px; padding: 12px; cursor: pointer; font: inherit; color: inherit; }
+.next-step:hover { border-color: transparent; background: linear-gradient(#fff, #fff) padding-box, linear-gradient(90deg, #ff6b66, #3f8ff2) border-box; }
+.step-n { flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; font-size: 12px; font-weight: 700; color: #fff; background: linear-gradient(135deg, #ff5f5c, #3a8cf5); }
+.step-body { display: flex; flex-direction: column; gap: 2px; flex: 1; min-width: 0; }
+.step-body strong { font-size: 14px; }
+.step-body span { font-size: 12.5px; color: var(--muted); line-height: 1.35; }
+.step-go { color: var(--muted); font-size: 20px; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 14px; }
+@media (max-width: 1000px) { .home-grid { grid-template-columns: 1fr; } }
+.home-rank { display: grid; grid-template-columns: minmax(0, 1fr) 90px 52px; grid-template-areas: "name bar pct" "what what what"; gap: 2px 10px; align-items: center; width: 100%; text-align: left; background: none; border: 0; border-bottom: 1px solid #eef0f5; padding: 9px 2px; cursor: pointer; font: inherit; color: inherit; }
+.home-rank:hover { background: #fafbfd; }
+.rank-name { grid-area: name; font-weight: 600; font-size: 14px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rank-bar { grid-area: bar; height: 6px; border-radius: 999px; background: #eef0f5; overflow: hidden; }
+.rank-bar span { display: block; height: 100%; border-radius: 999px; }
+.rank-pct { grid-area: pct; text-align: right; font-variant-numeric: tabular-nums; font-size: 13px; font-weight: 600; }
+.rank-what { grid-area: what; font-size: 12.5px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-list { list-style: none; margin: 0; padding: 0; }
+.run-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 8px; padding: 8px 0; border-bottom: 1px solid #eef0f5; font-size: 13.5px; }
+.run-list li span:first-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.run-list li .hint { grid-column: 1 / -1; font-size: 12px; }

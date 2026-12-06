@@ -92,7 +92,7 @@ def _label(parameter: str, value, field: str) -> str:
     return str(value)
 
 
-async def run_experiment(strategy: dict, parameter: str, values: list | None = None, field: str = "", fixed: dict | None = None) -> dict:
+async def run_experiment(strategy: dict, parameter: str, values: list | None = None, field: str = "", fixed: dict | None = None, judge: str = "") -> dict:
     """Score each value of one setting on an unsaved copy of the strategy. fixed applies to every variant first
     (for example {"vector_weight": 0.3} to sweep k on a strategy that has no vector leg yet)."""
     from melody.example import load_example
@@ -118,17 +118,35 @@ async def run_experiment(strategy: dict, parameter: str, values: list | None = N
         await fill([q for c in list_categories() for q in c.get("queries") or []])
     current = _current(base, parameter, field)
     categories = list_categories()
+    judged_note = ""
+    if judge:
+        from melody.judge import _estimate_now, judge_variants
+
+        variants = []
+        for value in values:
+            variant = copy.deepcopy(base)
+            _apply(variant, parameter, value, field)
+            variants.append(variant)
+        if judge == "estimate":
+            est = _estimate_now(variants)
+            return {"parameter": parameter, "estimate": est, "summary": f"Judging every variant's unjudged top-10 results first would grade {est.get('documents', 0)} documents, about ${est.get('usd', 0):.2f}. Nothing was run."}
+        done = await judge_variants(variants)
+        judged_note = f"The judge first graded {done['graded']} unjudged top-10 results across the variants (${done['usd']:.2f}), so the comparison is fair. "
     rows = []
     for value in values:
         variant = copy.deepcopy(base)
         _apply(variant, parameter, value, field)
         weights, exact, title = _ranking(variant)
-        report = ndcg_at(_queries_through_api(strategy["id"], variant), strategy_products(variant), weights, exact, k=10,
+        items = _queries_through_api(strategy["id"], variant)
+        report = ndcg_at(items, strategy_products(variant), weights, exact, k=10,
                          title_field=title, analysis=_analysis(variant), ranker=_ranker(variant))
+        per_query = {r["query"]: r["ndcg_exact"] for r in report["rows"]}
+        searched = {i["query"]: i.get("search_query") or i["query"] for i in items}
         unjudged = sum((r.get("sources") or {}).get("unjudged", 0) for r in report["rows"])
         rows.append({"value": value, "label": _label(parameter, value, field), "ndcg": round(report["ndcg"], 3), "unjudged": unjudged,
                      "top10": 10 * len(report["rows"]), "current": value == current,
-                     "categories": {c["category"]: c["ndcg"] for c in _category_summary(report, categories)}, "_variant": variant})
+                     "categories": {c["category"]: c["ndcg"] for c in _category_summary(report, categories)}, "_variant": variant,
+                     "_per_query": per_query, "_searched": searched})
     best = max(rows, key=lambda r: r["ndcg"])
     baseline = next((r for r in rows if r["current"]), None)
     note_parts = [f"{PARAMETERS[parameter].capitalize()}{' on ' + field if field else ''} on {strategy_label(strategy)}: "
@@ -138,16 +156,27 @@ async def run_experiment(strategy: dict, parameter: str, values: list | None = N
         moves = sorted(((best["categories"].get(c, 0) - baseline["categories"].get(c, 0), c) for c in best["categories"]), reverse=True)
         gain, loss = moves[0], moves[-1]
         note_parts.append(f"Biggest gain {gain[1]} {gain[0]:+.3f}; biggest loss {loss[1]} {loss[0]:+.3f}.")
+        from melody.tools import routed
+
+        diffs = sorted(((best["_per_query"].get(q, 0) - v, q) for q, v in baseline["_per_query"].items()), key=lambda d: d[0])
+        def example(delta: float, query: str) -> dict:
+            text = routed(best["_searched"].get(query, query))[1]
+            return {"query": query, "before": round(baseline["_per_query"].get(query, 0), 3), "after": round(best["_per_query"].get(query, 0), 3),
+                    "searched_as": text if text != query else ""}
+        result_examples = {"lost_most": [example(d, q) for d, q in diffs[:3] if d < 0], "gained_most": [example(d, q) for d, q in reversed(diffs[-3:]) if d > 0]}
+        examples_note = result_examples
         share = lambda r: r["unjudged"] / r["top10"] if r["top10"] else 0
         if share(best) - share(baseline) > 0.1:
             note_parts.append(f"Careful: the best variant has {best['unjudged']} unjudged top-10 results against {baseline['unjudged']}; they count as not relevant, so judge it before trusting the order.")
         elif share(baseline) - share(best) > 0.1:
             note_parts.append(f"The current setting has more unjudged results ({baseline['unjudged']} against {best['unjudged']}), which may understate it.")
-    return {"parameter": parameter, "field": field, "rows": rows, "best": best, "current": baseline, "summary": " ".join(note_parts)}
+    examples = locals().get("examples_note") or {}
+    return {"parameter": parameter, "field": field, "rows": rows, "best": best, "current": baseline, "examples": examples,
+            "summary": judged_note + " ".join(note_parts)}
 
 
 def public(result: dict) -> dict:
     """The experiment without the variant settings, for the chat and the page."""
-    strip = lambda r: {k: v for k, v in r.items() if k != "_variant"}
+    strip = lambda r: {k: v for k, v in r.items() if not k.startswith("_")}
     return {**result, "rows": [strip(r) for r in result["rows"]], "best": strip(result["best"]),
             "current": strip(result["current"]) if result.get("current") else None}
