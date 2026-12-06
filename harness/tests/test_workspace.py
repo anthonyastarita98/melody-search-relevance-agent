@@ -84,10 +84,11 @@ def test_the_active_strategy_pointer_is_gone(tmp_path, monkeypatch):
     assert store.save_strategy.__module__ == "melody.store"
 
 
-def test_pr_refuses_without_a_checkout(tmp_path, monkeypatch):
+def test_search_api_and_ui_are_read_only(tmp_path, monkeypatch):
     fresh(tmp_path, monkeypatch)
-    with pytest.raises(ToolError, match="Connect search_api"):
-        run(call_tool("ship", {"action": "pr", "slot": "search_api"}))
+    for slot in ("search_api", "search_ui"):
+        with pytest.raises(ToolError, match="read-only"):
+            run(call_tool("ship", {"action": "pr", "slot": slot}))
 
 
 def test_compare_can_filter_by_brand(tmp_path, monkeypatch):
@@ -556,3 +557,43 @@ def test_the_playbook_answers_by_section_and_by_word():
     assert "impossible" in overview["text"].lower()
     assert run(t_playbook({"topic": "6.3"}))["sections"] == ["6.3 LLM query rewriting (query expansion)"]
     assert run(t_playbook({"topic": "vector"}))["sections"][0].startswith("7.")
+
+
+def test_your_judgment_lists_and_query_logs_in_many_formats(tmp_path, monkeypatch):
+    fresh(tmp_path, monkeypatch)
+    from melody import imports, tools
+    from melody.example import load_example
+
+    docs = [str(p["id"]) for p in load_example()["products"][:4]]
+    judged = tmp_path / "judged"
+    judged.mkdir()
+    (judged / "team.csv").write_text(f"query,doc_id,relevance,category\nwaterproof boots,{docs[0]},1\nwaterproof boots,{docs[1]},0\nred kettle,{docs[2]},1,kitchen\n")
+    (judged / "old.qrels").write_text(f"q7 0 {docs[3]} 2\nq7 0 {docs[0]} 0\n")
+    (judged / "queries.tsv").write_text("q7\tgarden hose\n")
+    (judged / "more.json").write_text(json.dumps({"red kettle": {docs[3]: 3}}))
+    (judged / "sample.example.csv").write_text(f"query,doc_id,grade\nignored,{docs[0]},3\n")
+    logs = tmp_path / "logs"
+    logs.mkdir()
+    (logs / "top.txt").write_text("boots\nboots\nkettle\n")
+    (logs / "counts.csv").write_text("search_term,count\nboots,10\nhose,2\n")
+    store.save_artifact("judgments", str(judged))
+    store.save_artifact("query_logs", str(logs))
+
+    got = imports.read_judgments()["grades"]
+    assert got["waterproof boots"] == {docs[0]: 2, docs[1]: 1}  # binary 1/0 becomes 2/1
+    assert got["garden hose"] == {docs[3]: 3, docs[0]: 1}  # TREC 0-2 becomes 1-3, names from queries.tsv
+    assert got["red kettle"][docs[3]] == 3 and got["red kettle"][docs[2]] == 2
+    assert "ignored" not in got
+    assert dict(imports.read_query_logs()["queries"])["boots"] == 12
+
+    added = imports.add_judged_queries_to_categories()
+    assert set(added) == {"waterproof boots", "garden hose", "red kettle"}
+    names = {c["name"]: c["queries"] for c in store.list_categories()}
+    assert names["kitchen"] == ["red kettle"] and "garden hose" in names["Your judged queries"]
+    row = next(r for r in tools._queries_for() if r["query"] == "waterproof boots")
+    assert row["grades"][docs[0]] == 2 and row["sources"][docs[0]] == "human"
+    # A grade given in Melody beats the file; the LLM judge does not.
+    store.save_judgment("waterproof boots", docs[0], 3, source="human")
+    store.save_judgment("waterproof boots", docs[1], 3, source="llm")
+    row = next(r for r in tools._queries_for() if r["query"] == "waterproof boots")
+    assert row["grades"][docs[0]] == 3 and row["grades"][docs[1]] == 1

@@ -154,9 +154,9 @@ def search_body(query: str, weights: dict[str, float], brands: list[str] | None 
         legs = [{"retriever": knn, "weight": round(vector_weight, 3), "normalizer": "minmax"}]
         if vector_weight < 1:
             legs.insert(0, {"retriever": {"standard": {"query": query_clause}}, "weight": round(1 - vector_weight, 3), "normalizer": "minmax"})
-        return {"size": 8, "_source": source, "retriever": {"linear": {"retrievers": legs, "rank_window_size": max(vector_k, 50)}}}
+        return {"size": 10, "_source": source, "retriever": {"linear": {"retrievers": legs, "rank_window_size": max(vector_k, 50)}}}
     return {
-        "size": 8,
+        "size": 10,
         "_source": source,
         "query": query_clause,
     }
@@ -368,6 +368,20 @@ def _unwrap(payload: dict, key: str) -> dict:
         if isinstance(value, dict) and isinstance(value.get(key), dict):
             return value[key]
     return {}
+
+
+async def read_index(index: str) -> dict | None:
+    """One index's mapping and settings from the cluster, or None when it is not there (or no cluster is set)."""
+    if not configured() or not index:
+        return None
+    saved = cluster_settings()
+    async with httpx.AsyncClient(timeout=15) as client:
+        response = await client.get(f"{saved['url']}/{index}", headers=_headers(saved["api_key"]))
+    if response.status_code >= 400:
+        return None
+    body = response.json().get(index) or next(iter(response.json().values()), {})
+    settings = (body.get("settings") or {}).get("index") or {}
+    return {"mappings": body.get("mappings") or {}, "settings": {"index": {k: v for k, v in settings.items() if k not in _SETTINGS_NOISE}}}
 
 
 async def read_mapping() -> dict:

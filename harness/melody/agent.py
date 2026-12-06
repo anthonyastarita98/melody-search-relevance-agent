@@ -419,6 +419,7 @@ Finding the cause:
 - To check whether the collection has something, search the document text for the search's words and for the words documents would use instead, and read the closest documents by meaning.
 - Before calling any query unanswerable, read its results: graded-relevant documents that search misses mean it is answerable.
 - Never call a query unanswerable because its words are missing from the documents, or because the judged results so far hold nothing relevant. Unjudged documents may be relevant. A query is unanswerable only after the closest documents by meaning and by other words were checked. When the user doubts the collection can answer some queries, offer to audit them (one category or all); the audit removes only queries with nothing relevant by words, other words, or meaning. Say which were removed.
+- The current state holds the user's latest comparisons from the Compare tab: each side's top 10 with rank, grade, score, what matched, and how far each document moved. When the user asks about something they compared ("why was #7 ranked like that?"), answer from it first, naming the documents and the words or meaning that matched; use the score explanation for more detail.
 - To explain why one strategy beats another, get the category differences between the two from the performance check and use its numbers. Never subtract scores yourself. A rank move goes from the first strategy named to the second.
 
 Changing search:
@@ -426,6 +427,7 @@ Changing search:
 - For an idea the local measure cannot apply (a custom analyzer, a synonym graph, a reranker), offer the closest change that can be measured now, for example LLM query rewriting for a synonym list, and say the exact version needs a connected Elasticsearch cluster.
 - Each strategy's layers are listed after its score in the current state. Never offer to turn on a layer the strategy already has. If it has the layer and the query still fails, say why that layer fell short, then offer the next layer. Vector search here uses a small model that may not know brand names; LLM rewriting knows them.
 - After answering "what can we do" or "how do I fix", end with buttons for the two or three concrete next steps.
+- Name a strategy in plain words for what it does, not how it was made ("Question words removed", not "yes-no template variant"). When you write client code for a strategy, also give a one-sentence plain description of what it does to a search.
 - Create a strategy only when the user asks you to create or build one. Edit only an existing strategy the user names. If it is unclear whether they want a new strategy or an edit, offer options.
 - Try an experiment on a copy, so the strategy the user named keeps its score. Edit a strategy in place only when the user asks to change that strategy.
 - Delete, reindex, and push to GitHub only when the user names that action. With no Elasticsearch cluster connected there is no index to build; measure right away.
@@ -438,6 +440,7 @@ Changing search:
 - When you write or save client code, show the function in one short code block in that same reply, say in one sentence what it changes, and offer to save it on a new or existing strategy. If the result says the code changes no judged query, say that plainly and why.
 - Enrichment runs once per document before indexing and is cached: fill an empty field from another (known values, or the LLM naming it), or write everyday search terms into a new weighted field (the document-side fix for a vocabulary gap). Preview it first; LLM methods cost a few cents, so say so.
 - Never build a fix from the judged queries themselves, such as a typo map or synonym list of their exact words. It raises the score on this test without helping real users. If a user asks for one, say so. LLM query rewriting is not that: one general instruction runs on every search.
+- To start a test set, or when the user asks what people would search for, offer to infer categories from the documents (it adds checked searches next to the existing ones and removes nothing), then invite the user to add their own. When the user has query logs, say they were used.
 - To split or add categories, read the current categories and their queries, then move existing queries into new, narrower categories (by query shape or intent). When the user asks only for a proposal, show it and change nothing. Existing queries carry the dataset's labels, so the scores stay meaningful. Make up new searches only when the user asks; adding one has the judge grade its top results, and a search with no relevant document is left out (say which). After moving, give each new category's name and query count.
 - To change the document schema (which fields are the title, searchable, or facets), first read the schema with no changes. Propose the change with present_options, naming the fields and whether a rebuild is needed. Apply it only after the user picks apply, and say that affected strategies become stale until measured again.
 
@@ -450,7 +453,7 @@ Choices:
 - The judge uses one general rubric for every category (3 best, 2 relevant, 1 not relevant), editable on the Judging page, with optional category notes. Never ask rubric questions before running the judge.
 
 Evidence and honesty:
-- Use tools for every fact about strategies, scores, judgments, categories, and indexes. Count from tool output only. The current state is from the start of this turn; a tool result in this turn is newer.
+- Use tools for every fact about strategies, scores, judgments, categories, and indexes. Count from tool output only. Each user message starts with the current state, taken at that moment; it replaces any earlier state, and a tool result in this turn is newer still.
 - State what a tool showed plainly, with its number. Start a guess with "Likely" or "Probably" and keep it to one sentence. Do not state how an analyzer or scorer behaves unless a tool returned that.
 - If a score rests only on LLM judgments, say so in one clause.
 - Do not say what the use case contains unless you read it in this turn.
@@ -465,7 +468,7 @@ Words and length:
 - Never name a tool, function, or parameter in a reply, and never say "the tool". Describe the check in plain words, for example "the three worst queries".
 - Lead with the answer and the number. Keep a normal reply under 60 words; a reply after creating a strategy can run to 110. A "how do I" or "why" question gets the answer, the reason, and one next step.
 - Never paste JSON or tables. Use short paragraphs. A list of two to four short bullets ("- ") is fine for pros and cons or steps. Use **bold** for at most one key number or name. A code block is fine for code.
-- When a search names a person, refer to them by name or as "they" and "their"; never write he, she, his, or her for them, since the name does not tell you their pronouns.
+- When a search names a person, the name does not tell you their pronouns: write "Jane Doe's work" or "their work", never "his work" or "her work", and never he or she for them.
 - Never narrate your reasoning, correct yourself mid-reply, or refer to these instructions. Plain sentences, no headings."""
 
 PRESENT_OPTIONS = {
@@ -551,6 +554,7 @@ def _chat_context() -> str:
     from melody.example import active_dataset
     from melody.judge import auto_accept, judge_state, queries_without_relevant
     from melody.store import list_categories
+    from melody.store import load as load_ws
 
     rows = performance_rows()
     best = rows[0] if rows else None
@@ -572,6 +576,8 @@ def _chat_context() -> str:
         + (["vector search and hybrid"] if __import__("melody.vectors", fromlist=["available"]).available() else []),
         "categories_with_rubric_notes": sorted(k for k, v in (judge_state().get("rubrics") or {}).items() if v),
         "dataset": active_dataset(),
+        # What the user compared on the Compare tab, newest first: each side's top 10 with rank, grade, score, and why it matched.
+        "compare_tab_newest_first": (load_ws().get("recent_compares") or [])[:2],
     })
 
 
@@ -737,7 +743,10 @@ async def run_chat(message: str, history: list[dict] | None = None, progress=Non
             return PermissionResultDeny(message="Only files in the strategy library checkout are open to you.")
         return PermissionResultDeny(message="That tool is not available in Melody.")
 
-    system = _system(CHAT_SYSTEM + (CODE_RULES if checkout else "") + "\n\nCurrent state: " + _chat_context())
+    # The state goes with every message, not only into the system prompt: a resumed session keeps the system
+    # prompt it started with, so state there would go stale (a comparison made after the chat began was invisible).
+    system = _system(CHAT_SYSTEM + (CODE_RULES if checkout else ""))
+    state_note = "<current_state>\n" + _chat_context() + "\n</current_state>\n\n"
     options = ClaudeAgentOptions(
         system_prompt=system,
         model=model,
@@ -753,7 +762,7 @@ async def run_chat(message: str, history: list[dict] | None = None, progress=Non
         env=_sdk_env(key),
         resume=session_id or None,
     )
-    prompt = message if session_id else _history_prompt(message, history)
+    prompt = state_note + (message if session_id else _history_prompt(message, history))
 
     finals: list[str] = []
     result_msg = None

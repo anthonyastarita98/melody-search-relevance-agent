@@ -135,6 +135,45 @@ def _fingerprint(strategy: dict) -> str:
     }, sort_keys=True, default=str)
 
 
+def describe_strategy(strategy: dict) -> str:
+    """What a strategy does, in plain words, from its full settings (not from how it was made)."""
+    schema = get_document_schema()
+    known = set(schema["text"]) | {r.get("field") for r in strategy.get("enrich") or []}
+    weights = {f: float(w) for f, w in (strategy.get("field_weights") or {}).items() if isinstance(w, (int, float)) and w}
+    searched = [f for f in weights if f in known]
+    missing = [f for f in weights if f not in known]
+    parts = []
+    if searched:
+        same = len({weights[f] for f in searched}) == 1
+        listed = searched[0] if len(searched) == 1 else ", ".join(searched[:-1]) + " and " + searched[-1]
+        parts.append("Searches " + listed + (" equally" if same and len(searched) > 1 else " (" + ", ".join(f"{f} counts {weights[f]:g}x" for f in searched) + ")") + ".")
+    if missing:
+        parts.append(f"Weights {', '.join(missing)}, which this dataset does not have, so those weights do nothing.")
+    analysis = _analysis(strategy)
+    stemmed = [f for f, o in analysis.items() if "stem" in o]
+    fuzzy = [f for f, o in analysis.items() if "fuzzy" in o]
+    if stemmed:
+        parts.append(f"Matches plurals and singulars in {', '.join(stemmed)}.")
+    if fuzzy:
+        parts.append(f"Forgives one-letter typos in {', '.join(fuzzy)} for words of 5 or more letters.")
+    exact = strategy.get("exact_fields") or []
+    if exact:
+        parts.append(f"Boosts a document when its whole {', '.join(exact)} value is in the search.")
+    code = (strategy.get("client_expand") or "").strip()
+    if code and code not in ('return text or ""', "return text"):
+        parts.append(strategy.get("client_note") or "Client code changes the search text before it is sent; the Architecture tab shows how.")
+    if uses_rewrite(strategy):
+        parts.append("An LLM adds the words relevant documents would likely use to each search.")
+    if vector_weight(strategy):
+        parts.append(f"Blends in vector search (meaning, not words) at {round(vector_weight(strategy) * 100)}% of the score.")
+    for rule in strategy.get("enrich") or []:
+        if rule.get("method") == "llm_terms":
+            parts.append(f"Adds LLM-written everyday search terms to each document ({rule.get('field')}).")
+        else:
+            parts.append(f"Fills an empty {rule.get('field')} from {rule.get('from')} before indexing.")
+    return " ".join(parts)
+
+
 def vector_weight(strategy: dict) -> float:
     """How much the vector leg counts in this strategy's score, 0 to 1. 0 is words only, 1 is vector search alone."""
     try:
@@ -258,6 +297,10 @@ def _queries_for(categories: list[dict] | None = None) -> list[dict]:
     # Some datasets ship graded labels (grade 2 or 3). They count as human grades; your own grades win.
     shipped = {item["query"]: item.get("grades") or {} for item in load_example()["queries"]}
     saved = judgment_map()
+    # Your own judgment list files (strategy library judgments/ or the judgment list checkout) count as human grades.
+    from melody.imports import read_judgments
+
+    yours = read_judgments()["grades"]
     rows = []
     for category in categories if categories is not None else list_categories():
         for query in category.get("queries") or []:
@@ -266,13 +309,20 @@ def _queries_for(categories: list[dict] | None = None) -> list[dict]:
             for doc_id in extra.get("relevant_ids") or []:
                 if str(doc_id) not in ids:
                     ids.append(str(doc_id))
-            rows.append({
-                "query": query,
-                "category": category["name"],
-                "relevant_ids": ids,
-                "grades": {**{str(k): int(v) for k, v in shipped.get(query, {}).items()}, **{str(k): int(v) for k, v in (extra.get("grades") or {}).items()}},
-                "sources": {**{str(k): "human" for k in shipped.get(query, {})}, **{str(k): str(v) for k, v in (extra.get("sources") or {}).items()}},
-            })
+            grades = {str(k): int(v) for k, v in shipped.get(query, {}).items()}
+            sources = {str(k): "human" for k in shipped.get(query, {})}
+            extra_sources = {str(k): str(v) for k, v in (extra.get("sources") or {}).items()}
+            extra_grades = {str(k): int(v) for k, v in (extra.get("grades") or {}).items()}
+            # Order of precedence: dataset labels, then the LLM judge, then your files, then grades you gave in Melody.
+            for doc, grade in extra_grades.items():
+                if extra_sources.get(doc, "llm") == "llm":
+                    grades[doc], sources[doc] = grade, "llm"
+            for doc, grade in (yours.get(query) or {}).items():
+                grades[doc], sources[doc] = int(grade), "human"
+            for doc, grade in extra_grades.items():
+                if extra_sources.get(doc, "llm") != "llm":
+                    grades[doc], sources[doc] = grade, extra_sources[doc]
+            rows.append({"query": query, "category": category["name"], "relevant_ids": ids, "grades": grades, "sources": sources})
     return rows
 
 
@@ -482,6 +532,7 @@ def _performance_rows() -> list[dict]:
             "label": strategy_label(strategy),
             "name": strategy["name"],
             "summary": strategy.get("summary", ""),
+            "what_it_does": describe_strategy(strategy),
             "ndcg": report["ndcg"],
             "points": round(report["points"], 2),
             "available": round(report["available"], 2),
@@ -596,6 +647,13 @@ def _dropped_note(check: dict) -> str:
 
 async def t_update_categories(args: dict) -> dict:
     action = args.get("action") or ""
+    if action == "infer":
+        from melody.infer import infer_categories
+
+        try:
+            return await infer_categories()
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
     if action == "audit":
         from melody.judge import audit_queries
 
@@ -781,6 +839,28 @@ async def t_create_strategy(args: dict) -> dict:
     }
 
 
+def _copy_name(row: dict, args: dict) -> str:
+    """A plain name for an unnamed copy: the original's number plus what changes."""
+    change = ""
+    if args.get("vector_weight") not in (None, ""):
+        change = f"vector search {round(float(args['vector_weight']) * 100)}%"
+    elif args.get("llm_rewrite") not in (None, ""):
+        change = "LLM rewriting" if args.get("llm_rewrite") not in (False, "false", "no", 0) else "no LLM rewriting"
+    elif args.get("fuzzy_field"):
+        change = f"typos forgiven in {args['fuzzy_field']}"
+    elif args.get("stem_field"):
+        change = f"plurals matched in {args['stem_field']}"
+    elif args.get("exact_field"):
+        change = f"exact {args['exact_field']} boost"
+    elif args.get("enrich_field"):
+        change = f"{args['enrich_field']} added"
+    elif args.get("field"):
+        change = f"{args['field']} weight {float(args.get('weight') or 0):g}"
+    elif args.get("client_expand"):
+        change = "new client code"
+    return f"{change[:1].upper() + change[1:]} (from #{row.get('number')})" if change else f"Copy of #{row.get('number')}"
+
+
 async def t_edit_strategy(args: dict) -> dict:
     row = _match(args.get("name") or args.get("strategy_id") or "")
     updated = dict(row)
@@ -789,7 +869,7 @@ async def t_edit_strategy(args: dict) -> dict:
         # An experiment on a copy: the original strategy keeps its settings and score.
         updated = {k: v for k, v in row.items() if k not in ("number", "index", "stale", "created")}
         updated["id"] = "strategy-" + datetime.now(timezone.utc).strftime("%H%M%S%f")[:12]
-        updated["name"] = (args.get("new_name") or f"{row['name']} variant").strip()[:48]
+        updated["name"] = (args.get("new_name") or _copy_name(row, args)).strip()[:48]
         updated["summary"] = f"A copy of {strategy_label(row)} with one change."
         updated["created"] = _now()
     field = args.get("field") or ""
@@ -804,6 +884,8 @@ async def t_edit_strategy(args: dict) -> dict:
         updated["field_weights"] = weights
         updated["stale"] = True  # a weight change needs a fresh measure, and the index keeps its old numbers
     client_effect = None
+    if args.get("client_note"):
+        updated["client_note"] = " ".join(str(args["client_note"]).split())[:240]
     if args.get("client_expand"):
         updated["client_expand"] = args["client_expand"]
         updated["stale"] = True
@@ -1124,17 +1206,60 @@ def _filtered_products(brands: list[str] | None, field: str | None) -> list[dict
     return [p for p in products if plain_text(p.get(key, "")) in chosen]
 
 
+def search_steps(strategy: dict, query: str) -> dict:
+    """Each step a search goes through for one strategy: client code, routing, LLM rewriting. The same path the measure uses."""
+    from melody.store import saved_expander, split_route
+
+    expand = strategy_expander(strategy["id"])
+    try:
+        if expand is None:
+            expand = saved_expander(strategy.get("client_expand") or "")
+    except Exception:
+        expand = None
+    coded, route, error = query, "", ""
+    if expand is not None:
+        try:
+            coded, route = split_route(expand(query), query)
+        except Exception as exc:
+            error = str(exc)
+    target = strategy
+    if route:
+        sid = _route_target(route)
+        if sid and sid != strategy["id"]:
+            target = strategy_by_id(sid)
+    final = _with_rewrite(strategy, query, coded)
+    added = final[len(coded):].strip() if final != coded else ""
+    has_code = (strategy.get("client_expand") or "").strip() not in ("", 'return text or ""', "return text")
+    return {"typed": query, "has_client_code": has_code, "client_note": strategy.get("client_note") or "", "after_client_code": coded,
+            "client_error": error, "routed_to": strategy_label(target) if target is not strategy else "",
+            "llm_rewrite": uses_rewrite(strategy), "rewrite_added": added, "rewrite_cached": uses_rewrite(strategy) and __import__("melody.rewrite", fromlist=["expansion"]).expansion(query) is not None,
+            "final_text": final, "target": target}
+
+
 def render_query(query: str, strategy_id: str | None = None) -> dict:
     """The retrieval body one strategy sends for a query, plus the parts the Architecture flowchart draws."""
     row = _match(strategy_id) if strategy_id else (strategies()[0] if strategies() else None)
     if row is None:
         raise ToolError("No strategy is saved.")
     schema = get_document_schema()
-    weights, exact, title = _ranking(row)
+    steps = search_steps(row, query)
+    ranked_by = steps.pop("target")  # routing sends the search to another strategy's query body
+    weights, exact, title = _ranking(ranked_by)
     facet = schema["facets"][0] if schema["facets"] else ""
+    from melody.cluster import index_mapping
+    from melody.enrich import rules as enrich_rules
+
+    extra = [r["field"] for r in enrich_rules(row) if r["field"] not in schema["text"]]
+    planned = index_mapping(analysis=_analysis(row), extra_fields=extra, vector_dims=384 if vector_weight(row) else 0)
     return {
         "strategy_id": row["id"],
-        "query": search_body(_with_rewrite(row, query, query), weights, None, facet, title, [f for f, o in _analysis(row).items() if "fuzzy" in o], vector_weight=vector_weight(row)),
+        "steps": steps,
+        "what_it_does": describe_strategy(row),
+        "vector_weight": vector_weight(ranked_by),
+        "enrich": enrich_rules(row),
+        "planned_mapping": planned,
+        "cluster": _may_call_cluster(),
+        "query": search_body(steps["final_text"], weights, None, facet, title, [f for f, o in _analysis(ranked_by).items() if "fuzzy" in o], vector_weight=vector_weight(ranked_by)),
         "lane": classify_query(query),
         "index": row.get("index") or strategy_index_name(row["id"]),
         "weights": weights,
@@ -1143,8 +1268,9 @@ def render_query(query: str, strategy_id: str | None = None) -> dict:
         "id_field": schema["id"],
         "text_fields": schema["text"],
         "facets": schema["facets"],
-        "client_expand": bool((row.get("client_expand") or "").strip()),
-        "analysis": _analysis(row),
+        "client_expand": steps["has_client_code"],
+        "client_code": (row.get("client_expand") or "").strip() if steps["has_client_code"] else "",
+        "analysis": _analysis(ranked_by),
         "stale": bool(row.get("stale")),
     }
 
@@ -1245,6 +1371,31 @@ async def t_compare(args: dict) -> dict:
         "movement": {"top": COMPARE_TOP, "biggest_up": biggest_up, "biggest_down": biggest_down, "new": new_count, "dropped": dropped_count},
         "summary": summary,
     }
+
+
+RECENT_COMPARES = 5  # Comparisons kept for Melody's context, newest first.
+
+
+def remember_compare(result: dict) -> None:
+    """Keep a compact copy of a Compare screen so Melody can answer questions about it ("why did #7 rank that first?")."""
+    from melody.store import load, save
+
+    def side(s: dict) -> dict:
+        hits = []
+        for h in s.get("hits") or []:
+            why = "; ".join(
+                (w["words"][0] if w["field"] in ("boost", "meaning") else f"{w['field']}: {', '.join(w['words'][:5])} ({w['points']})")
+                for w in h.get("why") or [])
+            hits.append({"rank": h.get("rank"), "id": h.get("id"), "title": plain_text(h.get("title", ""), 90), "grade": h.get("grade"),
+                         "score": h.get("score"), "matched": why, "move": (h.get("change") or {}).get("label") or ""})
+        return {"strategy": s.get("name"), "searched_as": s.get("client_note") or "", "hits": hits}
+
+    record = {"at": _now(), "query": result.get("query"), "judged_query": result.get("judged_query"),
+              "matches": result.get("matches"), "left": side(result.get("left") or {}), "right": side(result.get("right") or {})}
+    data = load()
+    data["recent_compares"] = ([record] + [r for r in data.get("recent_compares") or []
+                                           if (r.get("query"), r["left"]["strategy"], r["right"]["strategy"]) != (record["query"], record["left"]["strategy"], record["right"]["strategy"])])[:RECENT_COMPARES]
+    save(data)
 
 
 def _why_matched(strategy: dict, query: str, hits: list[dict]) -> list[dict]:
@@ -1789,6 +1940,20 @@ async def t_artifacts(args: dict) -> dict:
     action = args.get("action") or "list"
     if action == "list":
         return {"artifacts": list_artifacts(), "summary": "Listed the artifact pointers."}
+    if action == "imports":
+        from melody.imports import add_judged_queries_to_categories, summary
+
+        added = add_judged_queries_to_categories()
+        info = summary()
+        note = (f"Your judgment lists: {info['grades']} grades for {info['judged_queries']} queries in {len(info['judgment_files'])} files. "
+                f"Your query logs: {info['logged_queries']} distinct searches in {len(info['log_files'])} files.")
+        if added:
+            note += f" Added {len(added)} judged queries to categories so they are scored."
+        if info["problems"]:
+            note += " Problems: " + " ".join(info["problems"][:4])
+        if not info["judgment_files"] and not info["log_files"]:
+            note = "No judgment list or query log files yet. Put them in the strategy library's judgments/ and query-logs/ folders, or save their checkouts under Artifacts."
+        return {**info, "added_queries": added, "summary": note}
     slot = args.get("slot") or ""
     if slot not in SLOTS:
         raise ToolError(f"Slots are {', '.join(SLOTS)}.")
@@ -1803,6 +1968,8 @@ async def t_ship(args: dict) -> dict:
         result = _run_tests(slot)
         return {**result, "summary": "Local tests passed." if result["ok"] else "Local tests failed. See the output."}
     if action == "pr":
+        if slot != "strategy_library":
+            raise ToolError("search-api, search-ui, the judgment list, and the query logs are read-only. Melody only commits to the strategy library.")
         result = _open_pr(slot)
         return {**result, "summary": f"Opened a PR from branch {result['branch']}."}
     raise ToolError("Use action pr or test.")
@@ -1893,9 +2060,9 @@ TOOLS: dict[str, dict[str, Any]] = {
         "run": t_list_categories,
     },
     "update_categories": {
-        "description": "Edit query categories. move: put existing judged queries into a category (created if new), taking them out of their old one. This is how to split a broad category. add: a new category with new searches; the judge grades each one's top results first, and a search with no relevant document is left out. delete | replace (new queries in a replace are checked the same way). audit: the judge checks that every query (or one named category) has a relevant document, reading the dataset's labeled documents too, and removes the ones the collection cannot answer. It costs about $0.0001 per document read.",
+        "description": "Edit query categories. infer: read a sample of the documents, the use case, and the user's query logs, propose categories with realistic searches, keep only searches the judge finds a relevant document for, and add them next to the existing categories (nothing is removed; a few cents). Use it when the user starts a test set or asks what people would search for. move: put existing judged queries into a category (created if new), taking them out of their old one. This is how to split a broad category. add: a new category with new searches; the judge grades each one's top results first, and a search with no relevant document is left out. delete | replace (new queries in a replace are checked the same way). audit: the judge checks that every query (or one named category) has a relevant document, reading the dataset's labeled documents too, and removes the ones the collection cannot answer. It costs about $0.0001 per document read.",
         "schema": _schema({
-            "action": {"type": "string", "enum": ["move", "add", "delete", "replace", "audit"]},
+            "action": {"type": "string", "enum": ["infer", "move", "add", "delete", "replace", "audit"]},
             "name": {"type": "string", "description": "The category to add, delete, or move queries into."},
             "queries": {"type": "array", "items": _S, "description": "For move: existing query texts, exactly as listed. For add: new searches."},
             "change": _S,
@@ -1925,6 +2092,7 @@ TOOLS: dict[str, dict[str, Any]] = {
             "field": _S,
             "weight": {"type": "number"},
             "client_expand": _S,
+            "client_note": {"type": "string", "description": "With client_expand: one plain sentence saying what the code does to a search, for someone who does not read code, for example 'Removes question words like \"is\" and \"good for you\" from yes/no questions.'"},
             "stem_field": {"type": "string", "description": "A searchable field to turn stemming on for."},
             "stem": {"type": "boolean", "description": "False turns stemming off for stem_field."},
             "fuzzy_field": {"type": "string", "description": "A searchable field to turn fuzzy matching on for: a query word of 5 or more letters that the field never contains matches field words one edit away."},
@@ -1938,7 +2106,7 @@ TOOLS: dict[str, dict[str, Any]] = {
             "vector_weight": {"type": "number", "description": "0 to 1. Adds a vector (dense embedding) leg and blends it with the word score: 0 is words only, 0.3 to 0.5 is a typical hybrid, 1 is vector search alone. Measured locally with a small embedding model."},
             "llm_rewrite": {"type": "boolean", "description": "True: before each search, an LLM adds the words a relevant document would likely use (a brand to its generic name, a lay term to the medical one, an abbreviation spelled out). The searcher's words stay. Costs about $0.001 per 25 new searches, once. False turns it off."},
             "as_new": {"type": "boolean", "description": "Make the change on a new copy and leave the named strategy as it is. Use it for experiments."},
-            "new_name": {"type": "string", "description": "A new name, 2 to 6 words. With as_new it names the copy; alone it renames the strategy."},
+            "new_name": {"type": "string", "description": "A new name, 2 to 6 plain words saying what the strategy does, for someone who does not know search jargon, for example 'Typos forgiven in titles' or 'Question words removed'. Never 'variant', 'copy', or 'template'. With as_new it names the copy; alone it renames the strategy."},
         }, ["name"]),
         "run": t_edit_strategy,
     },
@@ -2055,8 +2223,8 @@ TOOLS: dict[str, dict[str, Any]] = {
         "run": t_cluster_status,
     },
     "artifacts": {
-        "description": "List artifact pointers, or save one. action: list | save (slot, value).",
-        "schema": _schema({"action": {"type": "string", "enum": ["list", "save"]}, "slot": {"type": "string", "enum": list(SLOTS)}, "value": _S}, ["action"]),
+        "description": "List artifact pointers, save one, or read the user's own judgment lists and query logs. action: list | save (slot, value) | imports (reads the strategy library's judgments/ and query-logs/ folders and the judgment list and query log checkouts; adds judged queries to categories; reports counts, top searches, and problems). search-api, search-ui, judgment list, and query logs are read-only to Melody.",
+        "schema": _schema({"action": {"type": "string", "enum": ["list", "save", "imports"]}, "slot": {"type": "string", "enum": list(SLOTS)}, "value": _S}, ["action"]),
         "run": t_artifacts,
     },
     "strategy_library": {

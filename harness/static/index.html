@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=51" />
+  <link rel="stylesheet" href="/static/styles.css?v=61" />
 </head>
 <body data-page="home">
   <aside class="side">
@@ -50,7 +50,6 @@
       <button type="button" data-view="judging" class="nav">Judging</button>
       <button type="button" data-view="compare" class="nav">Compare</button>
       <button type="button" data-view="architecture" class="nav">Architecture</button>
-      <button type="button" data-view="shipping" class="nav">Shipping</button>
     </nav>
   </aside>
 
@@ -85,13 +84,9 @@
 
         <section id="usecase" class="view hidden">
           <div class="panel-block dataset-block">
-            <h2>Dataset</h2>
-            <p class="hint">The documents and judged queries Melody measures. Each dataset keeps its own use case, strategies, grades, and chats, so switching loses nothing.</p>
-            <div class="row-actions">
-              <select id="dataset-pick" aria-label="Dataset"></select>
-              <button type="button" id="dataset-switch" class="ghost">Switch</button>
-              <span id="dataset-info" class="hint"></span>
-            </div>
+            <h2>Sample use cases</h2>
+            <p class="hint">These are <strong>3 sample use cases</strong> to try Melody with: each brings its own documents, judged queries, and a filled-in use case below. Pick one to switch to it. Each keeps its own strategies, grades, and chats, so switching loses nothing.</p>
+            <div id="dataset-cards" class="dataset-cards"></div>
           </div>
           <form id="use-form">
             <div class="field">
@@ -119,14 +114,21 @@
               <p class="hint">Sometimes people want one exact document; other times, everything on a topic.</p>
               <textarea id="uc-intent" name="Intent Profiles (different users, different use cases)" rows="3" required></textarea>
             </div>
-            <button class="primary" type="submit">Save use case</button>
+            <div class="row-actions">
+              <button class="primary" type="submit">Save use case</button>
+              <button type="button" id="clear-use-case" class="ghost">Clear use case</button>
+            </div>
           </form>
         </section>
 
         <section id="artifacts" class="view hidden">
-          <p class="hint">A local checkout path, or owner/repo. Each strategy has a search folder and an ingest folder. Ingest can stay plain, use your own pipeline, or hold a pipeline Melody installs. Adding a strategy commits that folder. Deleting a strategy removes it. Pull brings the repo onto this machine. Drop a .zip on a slot if you want Melody to unpack it here.</p>
-          <button type="button" id="pull-library" class="ghost">Pull strategy library</button>
+          <p class="hint">Where Melody reads your search setup from, and the one place it writes. Give a local checkout path or owner/repo, or drop a .zip on a slot to unpack it here.</p>
           <form id="artifact-form"></form>
+          <div class="panel-block" id="imports-block">
+            <h2>Your judgment lists and query logs</h2>
+            <p class="hint">Melody reads every file in the strategy library's <code>judgments/</code> and <code>query-logs/</code> folders, and in the Judgment lists and Query logs checkouts above. CSV, TSV, TREC qrels, JSON, and JSON lines all work. Your grades count as human grades and are combined with the LLM judge's; your logged searches feed Infer from documents on the Categories tab.</p>
+            <div id="imports-summary" class="hint"></div>
+          </div>
           <fieldset>
             <legend>Cluster</legend>
             <p class="hint">Leave the key blank to use the sandbox key saved on this machine.</p>
@@ -138,9 +140,18 @@
         </section>
 
         <section id="categories" class="view hidden">
+          <div class="panel-block">
+            <h2>Query categories</h2>
+            <p class="hint">Groups of searches that behave alike, such as names, how-to questions, or misspellings. Each change is scored per category, so you see what it helps and what it hurts.</p>
+            <p class="hint"><strong>Start here:</strong> Infer from documents reads a sample of the documents, your use case, and your query logs (if connected), proposes categories with realistic searches, and keeps only the searches the judge finds a relevant document for. It adds next to what you have and removes nothing; then add your own. It costs a few cents.</p>
+            <div class="row-actions">
+              <button type="button" id="infer-categories" class="primary">Infer from documents</button>
+              <span id="infer-status" class="hint"></span>
+            </div>
+          </div>
           <div id="category-editor"></div>
           <button type="button" id="add-category" class="ghost">Add category</button>
-          <button type="button" id="save-categories" class="primary">Save categories</button>
+          <button type="button" id="save-categories" class="ghost">Save categories</button>
         </section>
 
         <section id="performance" class="view hidden">
@@ -230,24 +241,14 @@
           <h2>Document schema</h2>
           <div id="schema-card" class="schema-card"></div>
           <h2>Rendered query</h2>
+          <p id="rendered-query-note" class="hint"></p>
           <pre id="rendered-query"></pre>
-          <h2>Index settings</h2>
+          <h2>Index settings and mapping</h2>
+          <p id="index-note" class="hint"></p>
           <pre id="index-settings"></pre>
-          <h2>Index mapping</h2>
           <pre id="mapping"></pre>
           <h2>Client code</h2>
           <pre id="client-files">No client files yet.</pre>
-        </section>
-
-        <section id="shipping" class="view hidden">
-          <p class="hint">Copy a strategy's search/api.py into search-api when customers should run it. The performance screen sorts strategies by nDCG and keeps the overall best at the top. PRs and tests run in the checkout you saved under Artifacts, on this computer.</p>
-          <div class="actions">
-            <button type="button" class="ghost ship" data-slot="search_api">PR for search-api</button>
-            <button type="button" class="ghost ship" data-slot="search_ui">PR for search-ui</button>
-            <button type="button" class="ghost ship" data-slot="elasticsearch">PR for the mapping</button>
-            <button type="button" class="ghost test-repo" data-slot="search_api">Test search-api</button>
-            <button type="button" class="ghost test-repo" data-slot="search_ui">Test search-ui</button>
-          </div>
         </section>
       </main>
 
@@ -285,6 +286,6 @@
       <p id="login-status" class="status"></p>
     </form>
   </div>
-  <script src="/static/app.js?v=72"></script>
+  <script src="/static/app.js?v=81"></script>
 </body>
 </html>

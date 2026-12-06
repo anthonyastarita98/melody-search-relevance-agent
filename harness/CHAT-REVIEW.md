@@ -179,3 +179,37 @@ Total model spend for the session: about $0.17.
   - The generated api.py embeds the query and runs the LLM rewrite, using the same instruction and a cache.
   - Fixed a bug: indexing hard-coded the shopping fields, so other datasets lost their text.
 - **Every rule guarded** (32 cases, 50 of 50 rules). On the trimmed prompt, 31 of 32 passed on the first full run. The miss was real: Melody wrote "his" about a named person, so the pronoun rule now spells out the words to avoid, and the case passes 3 of 3. Two cases were rewritten because Melody beat their expectation: she tested a per-category request on a copy and explained why it can't be per category, and she answered a "why might X hurt" question with measured numbers instead of a guess. The runner now waits for any judge run a case starts, so nothing writes to the real workspace after the copy is removed.
+
+## Round 9 (2026-12-06): samples, bring-your-own lists, inferred categories, and an honest Architecture tab
+
+- **Use case**:
+  - Three sample buttons, each with a description and a filled-in use case: Online store, Nutrition research library, and a new Gaming Q&A forum. The gaming sample uses CQADupStack gaming: 1,200 forum questions and 120 searches, each labeled with its duplicate.
+  - A Clear use case button empties the use case to start from scratch.
+- **Your judgment lists and query logs**:
+  - `melody/imports.py` reads the strategy library's `judgments/` and `query-logs/` folders and the read-only checkouts in CSV, TSV, TREC qrels, JSON, and JSON lines. Grades on any scale map to 1 to 3.
+  - Your grades rank above the dataset's labels and the LLM judge; grades given in Melody rank above yours. Judged queries join a category automatically.
+  - The library now has both folders, each with a README and example files.
+- **Infer from documents** (a Categories button and the `infer` action): proposes categories and searches from a document sample, the use case, and query logs, then keeps only searches the judge finds a relevant document for. On gaming: 28 searches in 7 categories, with logged searches used word for word and 7 unanswerable ones left out.
+- **Performance**:
+  - Each card says what the strategy does in plain words.
+  - Copies are named for what they change ("Vector search 30% (from #1)").
+  - The unclear health strategy names were replaced.
+  - "How to read this" defines nDCG@10 and explains Measure and Download CSV.
+- **Compare in context**: each comparison is saved, and the latest two go to Melody. The current state now travels with every message: a resumed chat kept its first system prompt, so a comparison made later was invisible.
+- **Architecture** (verified):
+  - The rendered query now runs client code, routing, and LLM rewriting. "Are Dental X-Rays Safe?" becomes "Dental X-Rays radiography radiation exposure dose" on #10, where it used to claim "no client code".
+  - The flowchart draws only the steps that run.
+  - The title-phrase and exact boosts are labeled local-only.
+  - The body asks for 10 results, not 8.
+  - It shows the strategy's own index mapping, or the planned one, instead of the cluster's default index.
+  - Stale renders no longer overwrite newer ones.
+- **Removed**:
+  - The Shipping tab.
+  - The Pull button: the library pulls at startup and when it is saved.
+  - PRs to search-api and search-ui, which are read-only.
+- **Gaming play**:
+  - Weakest category: game plus item names, at 0.506.
+  - Melody proposed hybrid search and built "Words and meaning combined" (from #1): 0.742, judged 0.769.
+  - "Why did #3 rank that first?" was answered from the comparison.
+  - LLM rewriting on top was flagged as unreliable until judged (625 unjudged).
+- **Prompt tests**: 32 cases, 29 of 32 on the first run. Two failures were a test regex and the "#10 #9 +" naming, both fixed and now 3 of 3. The pronoun rule is still flaky (2 of 3).

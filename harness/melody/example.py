@@ -57,6 +57,7 @@ def available_datasets() -> list[dict]:
         except (OSError, ValueError):
             continue
         out.append({"name": name, "source": data.get("source", ""), "task": data.get("task", ""),
+                    "label": data.get("label") or data.get("task") or name, "description": data.get("description", ""),
                     "documents": len(data.get("products") or []), "queries": len(data.get("queries") or [])})
     return out
 

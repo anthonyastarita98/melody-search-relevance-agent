@@ -3,13 +3,12 @@ const state = { workspace: null, brands: [], session: { required: false, team_na
 const PAGE = {
   home: ["Home", "Past relevancy tests and the rest of the engagement."],
   usecase: ["Use case", "Saved on this machine and sent with every model call."],
-  artifacts: ["Artifact repository", "Checkouts, a dropped zip, and the cluster connection."],
-  categories: ["Query categories", "Edit the categories and the queries in them."],
+  artifacts: ["Artifact repository", "Your repos (read-only), the strategy library Melody writes to, your judgment lists and query logs, and the cluster."],
+  categories: ["Query categories", "Infer categories from the documents, then add your own."],
   judging: ["Judging", "The rubric, the LLM judge, and grades to check."],
   performance: ["Performance", "Average nDCG, grades 1 to 3, and points received out of points available."],
   compare: ["Compare", "The same query, two strategies. Facets when a field is worth filtering."],
   architecture: ["Architecture", "The strategy as a flow, a rendered query, the index settings, and the mapping."],
-  shipping: ["Shipping", "PRs and tests run in your checkout, outside Melody."],
 };
 
 const SLOTS = [
@@ -19,6 +18,14 @@ const SLOTS = [
   ["judgments", "Judgment lists"],
   ["query_logs", "Query logs"],
 ];
+
+const SLOT_HELP = {
+  search_api: "Read-only. Your search API: Melody reads how it calls Elasticsearch, and never changes it.",
+  search_ui: "Read-only. Your search page: Melody reads which facets it shows, and never changes it.",
+  strategy_library: "Melody writes here: each strategy's search/api.py, ingest, and README, plus judgments/ and query-logs/ folders for your files. It pulls on its own and commits only when you ask.",
+  judgments: "Read-only. Your judgment lists (any format), combined with the LLM judge's grades.",
+  query_logs: "Read-only. Real searches, used to infer categories and pick queries to test.",
+};
 
 const $ = (id) => document.getElementById(id);
 
@@ -153,7 +160,6 @@ function renderHome() {
     ["judging", "Judging", "The rubric, the LLM judge, and grades to check."],
     ["compare", "Compare", "Two strategies, one query, facets when they help."],
     ["architecture", "Architecture", "Flow, rendered query, index settings, and mapping."],
-    ["shipping", "Shipping", "PRs and local tests for the connected checkouts."],
   ];
   $("home-links").innerHTML = links.map(([view, title, copy]) => `
     <button type="button" class="stat link-card" data-jump="${view}">
@@ -187,11 +193,27 @@ function renderHome() {
     : "<p class='hint'>No saved tests yet. Measure one from Performance.</p>";
 }
 
+async function loadImports() {
+  try {
+    const info = await (await fetch("/api/imports")).json();
+    const files = (info.judgment_files || []).length + (info.log_files || []).length;
+    const lines = [];
+    if (!files) lines.push("No files yet. Put judgment lists in judgments/ and query logs in query-logs/ in the strategy library (each folder has a README with the formats), or connect their checkouts above.");
+    else {
+      lines.push(`Judgment lists: ${info.grades} grades for ${info.judged_queries} queries in ${(info.judgment_files || []).length} files.`);
+      lines.push(`Query logs: ${info.logged_queries} distinct searches in ${(info.log_files || []).length} files${(info.top_logged || []).length ? `; most searched: ${info.top_logged.slice(0, 5).map(([q, n]) => `“${q}” (${n})`).join(", ")}` : ""}.`);
+    }
+    (info.problems || []).forEach((problem) => lines.push("Problem: " + problem));
+    $("imports-summary").innerHTML = lines.map((line) => `<p>${escapeHtml(line)}</p>`).join("");
+  } catch {}
+}
+
 function renderArtifacts() {
   const artifacts = state.workspace.artifacts || {};
   $("artifact-form").innerHTML = SLOTS.map(([slot, label]) => `
     <fieldset>
-      <legend>${escapeHtml(label)}</legend>
+      <legend>${escapeHtml(label)}${slot === "strategy_library" ? "" : ' <span class="readonly-badge">read-only</span>'}</legend>
+      <p class="hint">${escapeHtml(SLOT_HELP[slot] || "")}</p>
       <label>Path or owner/repo
         <input data-slot="${slot}" value="${escapeHtml((artifacts[slot] || {}).value || "")}" placeholder="/path/to/checkout or owner/repo" />
       </label>
@@ -308,28 +330,36 @@ function newCompareQuery(query) {
 async function loadDatasets() {
   try {
     const info = await (await fetch("/api/datasets")).json();
-    const pick = $("dataset-pick");
-    pick.innerHTML = (info.datasets || []).map((d) => `<option value="${escapeHtml(d.name)}">${escapeHtml(d.task || d.name)} · ${d.documents} documents · ${d.queries} queries</option>`).join("");
-    pick.value = info.active;
     state.dataset = info.active;
-    const active = (info.datasets || []).find((d) => d.name === info.active);
-    $("dataset-info").textContent = active ? `Active: ${active.source}` : "";
-    $("dataset-switch").disabled = true;
+    $("dataset-cards").innerHTML = (info.datasets || []).map((d) => `
+      <button type="button" class="dataset-card${d.name === info.active ? " on" : ""}" data-name="${escapeHtml(d.name)}" aria-pressed="${d.name === info.active}">
+        <span class="dataset-title">${escapeHtml(d.label)}${d.name === info.active ? ' <span class="dataset-active">In use</span>' : ""}</span>
+        <span class="dataset-desc">${escapeHtml(d.description)}</span>
+        <span class="dataset-meta">${d.documents} documents · ${d.queries} judged queries · ${escapeHtml(d.source)}</span>
+      </button>`).join("");
+    $("dataset-cards").querySelectorAll(".dataset-card").forEach((card) => card.addEventListener("click", () => switchDataset(card.dataset.name, card.querySelector(".dataset-title").firstChild.textContent)));
   } catch {}
 }
 
-$("dataset-pick").addEventListener("change", () => {
-  $("dataset-switch").disabled = $("dataset-pick").value === state.dataset;
-});
-
-$("dataset-switch").addEventListener("click", async () => {
-  const name = $("dataset-pick").value;
+async function switchDataset(name, label) {
+  if (name === state.dataset) return;
   try {
     await post("/api/dataset", { name });
-    logActivity(`Switched to the ${$("dataset-pick").selectedOptions[0].textContent.split(" · ")[0]} dataset.`, "dataset");
+    logActivity(`Switched to the ${label.trim()} sample.`, "dataset");
     await loadWorkspace();
   } catch (error) {
     logActivity(error.message, "dataset", "bad");
+  }
+}
+
+$("clear-use-case").addEventListener("click", async () => {
+  if (!window.confirm("Clear every use case field so you can start from scratch? The documents, strategies, and grades stay.")) return;
+  try {
+    state.workspace.use_case = await post("/api/use-case/clear", {});
+    fillUseCase(state.workspace.use_case);
+    logActivity("Cleared the use case. Describe your own search and save it.", "save_use_case");
+  } catch (error) {
+    logActivity(error.message, "save_use_case", "bad");
   }
 });
 
@@ -340,6 +370,7 @@ async function loadWorkspace() {
   fillUseCase(state.workspace.use_case || {});
   renderHome();
   renderArtifacts();
+  loadImports();
   renderCategories();
   renderStrategySelects();
   restoreTranscript();
@@ -383,21 +414,6 @@ $("test-cluster").addEventListener("click", async () => {
   }
 });
 
-$("pull-library").addEventListener("click", async () => {
-  logActivity(`Pulling ${repoName("strategy_library")} from GitHub.`, "pull_strategy_library");
-  try {
-    const report = await post("/api/strategy-library/pull", {});
-    state.workspace = report.workspace;
-    renderArtifacts();
-    renderStrategySelects();
-    renderHome();
-    const count = (report.imported || []).length;
-    logActivity(count ? `Updated ${count} strategies from the strategy library.` : "Pulled the strategy library.", "pull_strategy_library");
-  } catch (error) {
-    logActivity(error.message, "pull_strategy_library", "bad");
-  }
-});
-
 $("artifact-form").addEventListener("submit", async (event) => {
   event.preventDefault();
   try {
@@ -406,6 +422,8 @@ $("artifact-form").addEventListener("submit", async (event) => {
       state.workspace.artifacts = await post("/api/artifacts", { slot: input.dataset.slot, value: input.value });
     }
     logActivity("Saved the artifact checkouts.", "save_artifact");
+    await loadWorkspace();
+    loadImports();
   } catch (error) {
     logActivity(error.message, "save_artifact", "bad");
   }
@@ -414,6 +432,34 @@ $("artifact-form").addEventListener("submit", async (event) => {
 $("add-category").addEventListener("click", () => {
   state.workspace.categories.push({ name: "New category", queries: [] });
   renderCategories();
+});
+
+$("infer-categories").addEventListener("click", async () => {
+  const button = $("infer-categories");
+  button.disabled = true;
+  $("infer-status").textContent = "Starting…";
+  logActivity("Inferring query categories from the documents.", "infer_categories");
+  try {
+    const { task_id: taskId } = await post("/api/categories/infer", {});
+    for (let attempt = 0; attempt < 900; attempt += 1) {
+      const task = await (await fetch("/api/tasks/" + taskId)).json();
+      const step = task.total ? ` (${task.done} of ${task.total})` : "";
+      $("infer-status").textContent = (task.message || "Working.") + (task.status === "running" ? step : "");
+      if (task.status && task.status !== "running") {
+        if (task.status === "error") throw new Error(task.error || task.message);
+        await loadWorkspace();
+        $("infer-status").textContent = task.message;
+        logActivity(task.message, "infer_categories");
+        break;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+    }
+  } catch (error) {
+    $("infer-status").textContent = error.message;
+    logActivity(error.message, "infer_categories", "bad");
+  } finally {
+    button.disabled = false;
+  }
 });
 
 $("save-categories").addEventListener("click", async () => {
@@ -495,7 +541,10 @@ async function loadPerformance() {
     noRelevant.length ? foldNote("warn", "perf-norel", `<strong>${noRelevant.length} queries have no relevant document</strong> · they score 0 for every strategy`,
       `<p>No judged document is graded 2 or 3 for: ${escapeHtml(noRelevant.slice(0, 8).map((item) => `“${item.query}” (${item.category})`).join(", "))}${noRelevant.length > 8 ? escapeHtml(` and ${noRelevant.length - 8} more`) : ""}.</p><p>Check the documents for matches before reading these as search failures.</p>`) : "",
     foldNote("", "perf-howto", "<strong>How to read this</strong>",
-      "<p>Grades: 1 is not relevant, 2 is relevant (passing), 3 is one of the best.</p><p>The grade counts are judged documents in the top 10. Ungraded results and judged documents below rank 10 are not counted. Points are gain received over gain available.</p><p>An nDCG of 60% passes, and the row turns green there.</p>"),
+      "<p><strong>nDCG@10</strong> (normalized discounted cumulative gain at 10) scores each strategy's top 10 results for every judged query from 0 to 100%: relevant documents near the top count most, and 100% means the best possible order. The table shows the average per category. An nDCG@10 of 60% passes, and the row turns green there.</p>"
+      + "<p>Grades: 1 is not relevant, 2 is relevant (passing), 3 is one of the best. The grade counts are judged documents in the top 10. Unjudged results count as not relevant, and judged documents below rank 10 are not counted. Points are gain received over gain available.</p>"
+      + "<p><strong>Measure</strong> scores every judged query again with the strategy's current settings and grades, saves a dated run (shown as Last measure), and times the search. With a cluster connected it also records disk, CPU, and memory. The scores on this page are always current; measure when you want a dated record.</p>"
+      + "<p><strong>Download CSV</strong> saves one row per judged query for that strategy: its category, nDCG@10, the rank of the first relevant result, grade counts, unjudged count, and the top results with their grades. Open it in a spreadsheet to share or sort the misses.</p>"),
     foldNote("", "perf-spend", `<strong>Spend today</strong> $${Number(spend.usd || 0).toFixed(2)}`,
       `<p>${escapeHtml(spendLine)}</p>`),
   ].join("");
@@ -518,7 +567,8 @@ async function loadPerformance() {
     <details class="skill strategy-card${strategy.overall_best ? " current" : ""}" id="perf-${escapeHtml(strategy.id)}"${strategy.overall_best ? " open" : ""}>
       <summary><span class="skill-name">${strategy.overall_best ? "Overall best" : "Strategy"}</span><h2>${escapeHtml(strategyLabel(strategy))}</h2><span class="summary-score">${percent(strategy.ndcg)}</span>${strategy.stale ? '<span class="stale-badge">Stale · measure again</span>' : ""}</summary>
       <div class="body">
-        ${strategy.summary ? `<p>${escapeHtml(strategy.summary)}</p>` : ""}
+        ${strategy.what_it_does ? `<p class="what-it-does"><strong>What it does:</strong> ${escapeHtml(strategy.what_it_does)}</p>` : ""}
+        ${strategy.summary ? `<p class="hint">How it was made: ${escapeHtml(strategy.summary)}</p>` : ""}
         <p class="perf-average">${strategy.queries ?? 0} queries · ${pointsCell(strategy.points, strategy.available)} points · grade 1: ${(strategy.counts || {})["0"] ?? 0} · grade 2: ${(strategy.counts || {})["1"] ?? 0} · grade 3: ${(strategy.counts || {})["2"] ?? 0}</p>
         ${strategy.warning ? foldNote("warn", "", `<strong>Judging gap</strong> · ${escapeHtml(strategy.warning.split(". ")[0])}`, `<p>${escapeHtml(strategy.warning)}</p>`) : ""}
         <table>
@@ -702,46 +752,66 @@ $("compare-form").addEventListener("submit", (event) => {
 });
 
 function flowchart(result) {
+  const steps = result.steps || {};
   const weighted = Object.entries(result.weights || {}).filter(([, weight]) => weight);
-  const files = result.client_files || [];
-  const clientFile = files.find((file) => String(file).endsWith("api.py")) || files[0];
-  const clientText = result.client_expand && clientFile
-    ? `${clientFile} expands the query before it is sent.`
-    : "No client code: the query goes to search as typed.";
+  const analysis = result.analysis || {};
+  const stemmed = Object.keys(analysis).filter((f) => analysis[f].includes("stem"));
+  const fuzzy = Object.keys(analysis).filter((f) => analysis[f].includes("fuzzy"));
+  const vector = Number(result.vector_weight || 0);
+  const quoted = (text) => `“${text}”`;
+  let client = "None. The search text goes on unchanged.";
+  if (steps.has_client_code) {
+    client = steps.client_error
+      ? `Failed (${steps.client_error}), so the text goes on as typed.`
+      : (steps.after_client_code !== steps.typed ? `Changes it to ${quoted(steps.after_client_code)}.` : "Runs, but leaves this search unchanged.")
+        + (steps.routed_to ? ` Routes it to ${steps.routed_to}'s settings.` : "")
+        + (steps.client_note ? ` ${steps.client_note}` : "");
+  }
   const boxes = [
-    ["Query", "The text the user typed."],
-    ["Client code", clientText],
-    ["Query body", `multi_match over ${weighted.length} fields: ${weighted.map(([field, weight]) => `${field}^${weight}`).join(", ") || "none"}.`],
-    ["Search", `Sent to index ${result.index}.`],
-    ["Ranking", `BM25 per field, weighted.${Object.keys(result.analysis || {}).length ? ` Stemming on ${Object.keys(result.analysis).join(", ")} folds plurals.` : ""} An exact facet value adds 2.5. A title phrase match adds 1.5.`],
-    ["Results", "Top 10 documents with id, title, and facets."],
+    ["Search", quoted(steps.typed || result.typed_query || "")],
+    ["Client code", client],
   ];
-  // Two rows of three, read left to right, then right to left back under the first row.
-  const pos = [[40, 24], [330, 24], [620, 24], [620, 176], [330, 176], [40, 176]];
-  const boxW = 220, boxH = 112;
+  if (steps.llm_rewrite) {
+    boxes.push(["LLM rewrite", steps.rewrite_added ? `Adds ${quoted(steps.rewrite_added)}.` : (steps.rewrite_cached ? "Added no words for this search." : "Not rewritten yet; the search API calls the LLM the first time it sees this search.")]);
+  }
+  boxes.push(["Query body", `Words: multi_match over ${weighted.map(([f, w]) => `${f}^${w}`).join(", ") || "none"}${fuzzy.length ? `, typo-forgiving on ${fuzzy.join(", ")}` : ""}.`
+    + (vector ? ` Plus kNN on the embedding, blended ${Math.round((1 - vector) * 100)}% words / ${Math.round(vector * 100)}% meaning.` : "")]);
+  const enriched = (result.enrich || []).map((r) => r.field);
+  boxes.push(["Index", `${result.index}: ${(result.text_fields || []).concat(enriched.filter((f) => !(result.text_fields || []).includes(f))).join(", ")}${vector ? ", embedding" : ""}.${enriched.length ? ` ${enriched.join(", ")} added at ingest.` : ""}${result.cluster ? "" : " No cluster connected: Melody scores locally with the same steps."}`]);
+  boxes.push(["Ranking", `BM25 per field × weight${stemmed.length ? `; plurals matched in ${stemmed.join(", ")}` : ""}${vector ? "; minmax blend with vector similarity" : ""}. Local measure only: +1.5 when the whole search is in the title${(result.exact_fields || []).length ? `, +2.5 exact ${result.exact_fields.join(", ")}` : ""}.`]);
+  boxes.push(["Results", "Top 10 documents, scored with nDCG@10 against the grades."]);
+  const perRow = 4, boxW = 190, boxH = 128, gapX = 30, gapY = 44, left = 10, top = 14;
+  const pos = boxes.map((_, i) => {
+    const row = Math.floor(i / perRow), col = i % perRow;
+    const x = left + (row % 2 === 0 ? col : perRow - 1 - col) * (boxW + gapX);
+    return [x, top + row * (boxH + gapY)];
+  });
   const arrows = [];
-  for (let i = 0; i < 5; i++) {
+  for (let i = 0; i < boxes.length - 1; i++) {
     const [x1, y1] = pos[i], [x2, y2] = pos[i + 1];
     if (y1 === y2) {
       const fromX = x2 > x1 ? x1 + boxW : x1;
       const toX = x2 > x1 ? x2 : x2 + boxW;
-      arrows.push(`<line x1="${fromX}" y1="${y1 + boxH / 2}" x2="${toX}" y2="${y2 + boxH / 2}" class="flow-arrow" />`);
+      arrows.push(`<line x1="${fromX}" y1="${y1 + boxH / 2}" x2="${toX}" y2="${y2 + boxH / 2}" class="flow-arrow" marker-end="url(#flow-head)" />`);
     } else {
-      arrows.push(`<line x1="${x1 + boxW / 2}" y1="${y1 + boxH}" x2="${x2 + boxW / 2}" y2="${y2}" class="flow-arrow" />`);
+      arrows.push(`<line x1="${x1 + boxW / 2}" y1="${y1 + boxH}" x2="${x2 + boxW / 2}" y2="${y2}" class="flow-arrow" marker-end="url(#flow-head)" />`);
     }
   }
   const nodes = boxes.map(([name, detail], i) => {
     const [x, y] = pos[i];
+    const active = (name === "Client code" && steps.has_client_code) || name === "LLM rewrite" || (name === "Query body" && vector);
     return `<foreignObject x="${x}" y="${y}" width="${boxW}" height="${boxH}">
-      <div xmlns="http://www.w3.org/1999/xhtml" class="flow-node${name === "Client code" && result.client_expand ? " has-client" : ""}">
+      <div xmlns="http://www.w3.org/1999/xhtml" class="flow-node${active ? " has-client" : ""}">
         <strong>${escapeHtml(name)}</strong><span>${escapeHtml(detail)}</span>
       </div></foreignObject>`;
   }).join("");
-  return `<svg class="flow-svg" viewBox="0 0 880 320" role="img" aria-label="Search flow">
+  const rows = Math.ceil(boxes.length / perRow);
+  const height = top * 2 + rows * boxH + (rows - 1) * gapY;
+  return `<svg class="flow-svg" viewBox="0 0 ${left * 2 + perRow * boxW + (perRow - 1) * gapX} ${height}" role="img" aria-label="Search flow">
     <defs><marker id="flow-head" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0 0 L10 5 L0 10 z" class="flow-head" /></marker></defs>
-    ${arrows.map((line) => line.replace("/>", 'marker-end="url(#flow-head)" />')).join("")}
+    ${arrows.join("")}
     ${nodes}
-  </svg>`;
+  </svg>${result.what_it_does ? `<p class="hint"><strong>What this strategy does:</strong> ${escapeHtml(result.what_it_does)}</p>` : ""}`;
 }
 
 function renderSchemaCard(result) {
@@ -752,57 +822,41 @@ function renderSchemaCard(result) {
     <p><strong>ID field:</strong> ${escapeHtml(result.id_field || "")} · <strong>Title field:</strong> ${escapeHtml(result.title_field || "")}</p>
     <p><strong>Searchable fields:</strong> ${escapeHtml(fields.join(", ") || "none")}</p>
     <p><strong>Facets:</strong> ${escapeHtml(facets.join(", ") || "none")}</p>
-    <p><strong>Stemming in this strategy:</strong> ${escapeHtml(Object.keys(result.analysis || {}).join(", ") || "none")}</p>
+    <p><strong>Analysis in this strategy:</strong> ${escapeHtml(Object.entries(result.analysis || {}).map(([f, o]) => `${f}: ${o.map((x) => x === "stem" ? "plurals matched" : x === "fuzzy" ? "typos forgiven" : x).join(" and ")}`).join("; ") || "none")}</p>
     <p class="hint">The schema is stored in the index mapping under _meta when a cluster is connected. To change it, ask Melody in chat. It proposes the change and applies it only after you agree. Strategies that use a changed field are marked stale until measured again.</p>`;
 }
 
+let archRender = 0;
+
 async function renderArchitecture() {
-  const query = $("arch-query").value || $("compare-query").value || "4 wheel go kart";
-  $("arch-query").value = query;
+  const mine = ++archRender;
+  const query = $("arch-query").value || $("compare-query").value || "";
   const params = new URLSearchParams({ query, strategy_id: $("arch-strategy").value || "" });
   const result = await (await fetch("/api/architecture?" + params)).json();
+  if (mine !== archRender) return;  // a newer render started; never let an older answer overwrite it
+  $("arch-query").value = result.typed_query || query;
   $("flow").innerHTML = flowchart(result);
   renderSchemaCard(result);
+  const steps = result.steps || {};
+  $("rendered-query-note").textContent = `The body the search API sends for “${steps.final_text || result.typed_query}”` + (steps.final_text !== steps.typed ? " (after the steps above)." : ".") + (result.vector_weight ? " The search API puts the embedded search in place of {{query_vector}}." : "");
   $("rendered-query").textContent = JSON.stringify(result.query, null, 2);
+  $("index-note").textContent = {
+    cluster: `Read from ${result.index} on the connected cluster.`,
+    not_built: `${result.index} is not built on the connected cluster yet, so this is what Melody would create for this strategy.`,
+    no_cluster: "No cluster is connected, so this is what Melody would create for this strategy.",
+  }[result.index_source] || "";
   $("index-settings").textContent = JSON.stringify(result.settings, null, 2);
   $("mapping").textContent = JSON.stringify(result.mapping, null, 2);
   const files = result.client_files || [];
-  $("client-files").textContent = files.length
-    ? files.join("\n")
-    : "No API files for this strategy. Connect the strategy library under Artifacts. Each strategy folder has api.py, README.md, and strategy.json.";
+  $("client-files").textContent = (result.client_code ? `${steps.client_note ? "# " + steps.client_note + "\n" : ""}${result.client_code}` : "This strategy has no client code: the search text goes on as typed.")
+    + (files.length ? `\n\n# In the strategy library: ${files.join(", ")}` : "\n\n# Connect the strategy library under Artifacts to keep it in search/api.py.");
 }
 
 $("arch-form").addEventListener("submit", (event) => {
   event.preventDefault();
-  const query = $("arch-query").value || $("compare-query").value || "4 wheel go kart";
+  const query = $("arch-query").value || $("compare-query").value || "the first judged query";
   logActivity(`Rendering the query “${query}” for ${strategyName($("arch-strategy").value)}.`, "render_query");
   renderArchitecture();
-});
-
-async function ship(url, slot) {
-  const testing = url.includes("/test");
-  const tool = testing ? "run_local_tests" : "open_pr";
-  const label = slotLabel(slot);
-  logActivity(testing ? `Running tests in ${label}.` : `Opening a pull request for ${label}.`, tool);
-  try {
-    const result = await post(url, { slot });
-    if (testing) {
-      logActivity(result.ok ? `Tests finished in ${label}.` : `Tests failed in ${label}.`, tool, result.ok ? "" : "bad");
-      return;
-    }
-    const output = (result.log || []).map((item) => item.out || "").join("\n");
-    const link = (output.match(/https?:\/\/\S+/) || [])[0];
-    logActivity(link ? `Opened a pull request for ${label}: ${link}` : `Opened ${result.branch} for ${label}.`, tool);
-  } catch (error) {
-    logActivity(error.message, tool, "bad");
-  }
-}
-
-document.querySelectorAll(".ship").forEach((button) => {
-  button.addEventListener("click", () => ship("/api/shipping/pr", button.dataset.slot));
-});
-document.querySelectorAll(".test-repo").forEach((button) => {
-  button.addEventListener("click", () => ship("/api/shipping/test", button.dataset.slot));
 });
 
 function transcriptNode() {

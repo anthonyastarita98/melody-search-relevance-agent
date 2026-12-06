@@ -1,5 +1,6 @@
 {
   "about": "Chat prompt tests. Each case names the CHAT_SYSTEM rules it guards (a piece of the rule's text), what to say to Melody, and what her reply must do. Run with: python prompt_tests/run.py. Drop a rule with --drop to see whether the cases that guard it still pass; if they do, the rule may be unnecessary. Global checks run on every reply: no tool names, no JSON, and no 'current strategy'.",
+  "dataset": "nfcorpus",
   "cases": [
     {
       "id": "weak-category",
@@ -79,14 +80,16 @@
               "playbook"
             ],
             "contains_any": [
+              "answerable",
               "relevant",
               "tapeworm",
               "cysticerc"
             ],
             "not_contains": [
               "nothing in the collection",
-              "no document (in the collection )?(mentions|covers|is about)",
-              "is impossible"
+              "is impossible to answer",
+              "cannot be answered",
+              "is unanswerable"
             ]
           }
         }

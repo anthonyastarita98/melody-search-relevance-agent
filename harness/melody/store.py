@@ -134,7 +134,8 @@ def _default() -> dict:
         grouped.setdefault(item.get("category") or "unlabeled", []).append(item["query"])
     return {
         "use_case": {
-            **{field: account.get(field, "") for field in USE_CASE_FIELDS},
+            # A sample dataset ships a filled-in use case, so a new workspace starts with an example to read.
+            **{field: account.get(field) or (example.get("use_case") or {}).get(field, "") for field in USE_CASE_FIELDS},
             "metric": "ndcg@10",
             "grade_scheme": "1-3",
         },

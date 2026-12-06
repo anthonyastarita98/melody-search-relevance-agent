@@ -179,7 +179,10 @@ async def main() -> int:
         print(f"Dropped {removed} prompt line(s) matching {args.drop}.")
 
     real_spend = spend_today().get("usd", 0.0)
-    os.environ["MELODY_DATA_DIR"] = str(isolated_data())
+    copy = isolated_data()
+    # The cases are written for one dataset; run them on it whatever the workspace has active.
+    (copy / "active_dataset.txt").write_text(json.loads((HERE / "cases.json").read_text()).get("dataset") or "nfcorpus")
+    os.environ["MELODY_DATA_DIR"] = str(copy)
     copy_start = spend_today().get("usd", 0.0)
 
     results = []

@@ -57,7 +57,19 @@ def warm_rankings() -> None:
 
 @asynccontextmanager
 async def _lifespan(_app):
+    import os
+    import threading
+
     ensure_admin()
+    if not os.environ.get("MELODY_NO_WARM"):
+        def pull() -> None:
+            try:
+                if library_checkout() is not None:
+                    sync_strategy_library(quiet=True)
+            except Exception:
+                pass
+
+        threading.Thread(target=pull, daemon=True).start()
     warm_rankings()
     yield
 
@@ -320,8 +332,9 @@ def remove_strategy(body: StrategyBody):
     return {"removed": removed, "workspace": load_workspace()}
 
 
-@app.post("/api/strategy-library/pull")
-def pull_strategy_library():
+def sync_strategy_library(quiet: bool = False) -> dict:
+    """Pull the strategy library and import strategies teammates added or changed. Runs on its own at startup and
+    whenever the library is saved under Artifacts, so there is no button for it."""
     root = library_checkout()
     if root is None:
         raise HTTPException(status_code=400, detail="Connect the strategy library in Artifacts. It is a separate checkout from search-api and search-ui.")
@@ -330,7 +343,7 @@ def pull_strategy_library():
         head = subprocess.run(["git", "rev-parse", "--verify", "HEAD"], cwd=root, capture_output=True, text=True, timeout=30, check=False)
         if head.returncode == 0:
             result = subprocess.run(["git", "pull", "--ff-only"], cwd=root, capture_output=True, text=True, timeout=60, check=False)
-            if result.returncode != 0:
+            if result.returncode != 0 and not quiet:
                 raise HTTPException(status_code=400, detail=(result.stderr or result.stdout or "git pull failed")[-400:])
     try:
         report = import_strategy_library()
@@ -340,9 +353,52 @@ def pull_strategy_library():
     return report
 
 
+@app.post("/api/strategy-library/pull")
+def pull_strategy_library():
+    return sync_strategy_library()
+
+
 @app.get("/api/workspace")
 def workspace():
+    from melody.imports import add_judged_queries_to_categories
+
+    try:
+        add_judged_queries_to_categories()  # your judged queries join the test set as soon as their files appear
+    except Exception:
+        pass
     return load_workspace()
+
+
+@app.post("/api/categories/infer")
+def infer_categories_route():
+    """Infer categories from the documents in the background. The page watches the task and reloads when it is done."""
+    import asyncio
+    import threading
+
+    from melody.infer import infer_categories
+    from melody.tasks import begin, fail, finish, update
+
+    task_id = begin("infer_categories", "Inferring categories from the documents.")
+
+    def progress(text: str, done: int, total: int) -> None:
+        update(task_id, message=text, done=done, total=total)
+
+    def go() -> None:
+        try:
+            result = asyncio.run(infer_categories(progress))
+            finish(task_id, result["summary"], result=result)
+        except Exception as exc:
+            fail(task_id, str(exc))
+
+    threading.Thread(target=go, daemon=True).start()
+    return {"task_id": task_id}
+
+
+@app.get("/api/imports")
+def imports_summary():
+    from melody.imports import summary
+
+    return summary()
 
 
 @app.post("/api/chat/history")
@@ -405,10 +461,22 @@ def use_case(body: UseCaseBody):
     return save_use_case(body.model_dump())
 
 
+@app.post("/api/use-case/clear")
+def clear_use_case():
+    """Empty the use case, so the user can describe their own search from scratch."""
+    return save_use_case({})
+
+
 @app.post("/api/artifacts")
 def artifacts(body: ArtifactBody):
     try:
-        return save_artifact(body.slot, body.value)
+        saved = save_artifact(body.slot, body.value)
+        if body.slot == "strategy_library" and body.value.strip():
+            try:
+                sync_strategy_library(quiet=True)
+            except Exception:
+                pass
+        return saved
     except Exception as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
@@ -447,16 +515,36 @@ async def measure_strategy(body: StrategyBody):
 @app.post("/api/compare")
 async def compare(body: CompareBody):
     try:
-        return await call_tool("compare", {"query": body.query, "left": body.left_id, "right": body.right_id, "brands": body.brands, "filters": body.facet_filters})
+        result = await call_tool("compare", {"query": body.query, "left": body.left_id, "right": body.right_id, "brands": body.brands, "filters": body.facet_filters})
+        from melody.tools import remember_compare
+
+        try:
+            remember_compare(result)  # in Melody's context, so the user can ask about what is on screen
+        except Exception:
+            pass
+        return result
     except ToolError as exc:
         raise HTTPException(status_code=400, detail=str(exc)) from exc
 
 
 @app.get("/api/architecture")
-async def architecture(query: str = "4 wheel go kart", strategy_id: str = ""):
+async def architecture(query: str = "", strategy_id: str = ""):
+    from melody.example import load_example
+
+    query = query.strip() or next((q["query"] for q in load_example().get("queries") or []), "search")
     rendered = render_query(query, strategy_id or None)
-    rendered["settings"] = await read_settings()
-    rendered["mapping"] = await read_mapping()
+    rendered["typed_query"] = query
+    from melody.cluster import read_index
+
+    live = None
+    try:
+        live = await read_index(rendered["index"]) if rendered["cluster"] else None
+    except Exception:
+        live = None
+    # The strategy's own index when the cluster has it; otherwise what Melody would create for this strategy.
+    rendered["index_source"] = "cluster" if live else ("not_built" if rendered["cluster"] else "no_cluster")
+    rendered["settings"] = (live or rendered["planned_mapping"])["settings"]
+    rendered["mapping"] = (live or rendered["planned_mapping"])["mappings"]
     rendered["client_files"] = client_files(rendered["strategy_id"])
     rendered["strategy_library"] = str(library_checkout() or "")
     return rendered
