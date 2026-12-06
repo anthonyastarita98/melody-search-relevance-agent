@@ -220,3 +220,14 @@ Total model spend for the session: about $0.17.
 - The 1.8 GB corpus was streamed once and filtered, never stored.
 - First chat: natural questions is weakest (0.457 on #1). For "Give me all Argentine films", the top hit is a list article instead of the films, which is the list rule in this sample's use case.
 - Performance "How to read this" now explains points: discounted gain received in the top 10, over what the best order of the graded documents would earn.
+
+## Round 11 (2026-12-06): logo, chat color, working timers, 10+ inferred categories
+
+- **Logo** redrawn as one SVG like the reference: a red-to-blue pill, five staff lines with the clef on them, "for search tuning" in a clean gap in the middle lines, and two eighth notes on the staff.
+- **Chat**:
+  - Red/blue accents: a gradient Melody name and header rule, a soft gradient on your bubbles, a gradient stripe on Melody's, gradient choice buttons, and a gradient Send button.
+  - The working card has a shimmer bar, and each step gets its own spinner and timer, frozen at its duration when it finishes. Infer from documents shows a spinner and elapsed time.
+  - Fixed while checking: the card collapsed to 18px (overflow plus flex shrink) and showed template line breaks.
+  - The model's own "(recommended)" is stripped from button labels.
+- **Artifacts**: Strategy library is listed first.
+- **Infer from documents** asks for 10 to 12 categories from a checklist of shapes, and moves existing queries into the narrower ones (labels kept). On DBpedia: 15 categories, 101 queries moved, 54 new searches added, 6 left out. People, places, organizations, works, misspellings, acronyms, single words, foreign titles, and number queries are now separate. Duplicate names are merged and names use sentence case.

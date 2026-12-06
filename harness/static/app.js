@@ -12,9 +12,9 @@ const PAGE = {
 };
 
 const SLOTS = [
+  ["strategy_library", "Strategy library"],
   ["search_api", "search-api"],
   ["search_ui", "search-ui"],
-  ["strategy_library", "Strategy library"],
   ["judgments", "Judgment lists"],
   ["query_logs", "Query logs"],
 ];
@@ -437,6 +437,8 @@ $("add-category").addEventListener("click", () => {
 $("infer-categories").addEventListener("click", async () => {
   const button = $("infer-categories");
   button.disabled = true;
+  button.classList.add("busy");
+  const began = Date.now();
   $("infer-status").textContent = "Starting…";
   logActivity("Inferring query categories from the documents.", "infer_categories");
   try {
@@ -444,7 +446,7 @@ $("infer-categories").addEventListener("click", async () => {
     for (let attempt = 0; attempt < 900; attempt += 1) {
       const task = await (await fetch("/api/tasks/" + taskId)).json();
       const step = task.total ? ` (${task.done} of ${task.total})` : "";
-      $("infer-status").textContent = (task.message || "Working.") + (task.status === "running" ? step : "");
+      $("infer-status").textContent = (task.message || "Working.") + (task.status === "running" ? `${step} · ${clock(Date.now() - began)}` : "");
       if (task.status && task.status !== "running") {
         if (task.status === "error") throw new Error(task.error || task.message);
         await loadWorkspace();
@@ -459,6 +461,7 @@ $("infer-categories").addEventListener("click", async () => {
     logActivity(error.message, "infer_categories", "bad");
   } finally {
     button.disabled = false;
+    button.classList.remove("busy");
   }
 });
 
@@ -1494,6 +1497,7 @@ function workingCard() {
       <strong class="working-state">Melody is thinking</strong>
       <span class="working-timer">0:00</span>
     </div>
+    <div class="working-bar" aria-hidden="true"></div>
     <ol class="working-steps"></ol>`;
   return node;
 }
@@ -1503,15 +1507,36 @@ function renderWorking(card, status, shown) {
   state.textContent = status.cancel ? "Stopping" : String(status.message || "Thinking").replace(/\.$/, "");
   const list = card.querySelector(".working-steps");
   const steps = status.steps || [];
+  const now = Date.now();
+  shown.started = shown.started || [];
+  shown.ended = shown.ended || [];
   for (let index = shown.count; index < steps.length; index += 1) {
+    // A new step starts: the previous one is finished, and this one gets its own spinner and timer.
+    if (index > 0 && shown.ended[index - 1] === undefined) shown.ended[index - 1] = now;
+    shown.started[index] = now;
     const item = document.createElement("li");
-    item.textContent = steps[index].title || toolLabel(steps[index].tool);
+    item.innerHTML = `<span class="step-spin" aria-hidden="true"></span><span class="step-name"></span><span class="step-time">0:00</span>`;
+    item.querySelector(".step-name").textContent = steps[index].title || toolLabel(steps[index].tool);
     list.append(item);
   }
   shown.count = steps.length;
+  const last = steps.length - 1;
+  const running = status.stage === "tool";
+  if (!running && last >= 0 && shown.ended[last] === undefined) shown.ended[last] = now;
   list.querySelectorAll("li").forEach((item, index) => {
-    item.classList.toggle("current", index === steps.length - 1 && status.stage === "tool");
+    const current = index === last && running;
+    item.classList.toggle("current", current);
+    item.classList.toggle("done", !current);
+    if (!current && shown.ended[index] !== undefined) item.querySelector(".step-time").textContent = clock(shown.ended[index] - shown.started[index]);
   });
+}
+
+// Runs every quarter second while Melody works: the whole reply's timer and the running step's timer.
+function tickWorking(card, started, shown) {
+  card.querySelector(".working-timer").textContent = clock(Date.now() - started);
+  const current = card.querySelector(".working-steps li.current .step-time");
+  const index = (shown.count || 0) - 1;
+  if (current && shown.started && shown.started[index]) current.textContent = clock(Date.now() - shown.started[index]);
 }
 
 // One bold line per tool Melody ran, so the user can see what it did.
@@ -1579,12 +1604,10 @@ async function sendMessage(text) {
   transcriptNode().scrollTop = transcriptNode().scrollHeight;
   const started = Date.now();
   const task = { id: "", card, cancelled: false, stopAfterStart: false, timer: null };
-  task.timer = setInterval(() => {
-    card.querySelector(".working-timer").textContent = clock(Date.now() - started);
-  }, 250);
+  const shown = { count: 0 };
+  task.timer = setInterval(() => tickWorking(card, started, shown), 250);
   card.querySelector(".working-timer").textContent = "0:00";
   chatTask = task;
-  const shown = { count: 0 };
   try {
     const start = await post("/api/chat/start", { message, history, session_id });
     task.id = start.task_id;

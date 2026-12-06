@@ -7,7 +7,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
   <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Outfit:wght@600;700&display=swap" rel="stylesheet" />
-  <link rel="stylesheet" href="/static/styles.css?v=61" />
+  <link rel="stylesheet" href="/static/styles.css?v=83" />
 </head>
 <body data-page="home">
   <aside class="side">
@@ -18,28 +18,33 @@
     </button>
     <div class="brand">
       <div class="wordmark">Melody</div>
-      <div class="staff-bar" aria-label="for search tuning">
-        <svg class="clef" viewBox="6 8 78 128" aria-hidden="true"><text x="44" y="124" text-anchor="middle" font-size="148" font-family="'Times New Roman', 'Apple Symbols', 'Noto Music', serif" fill="currentColor">𝄞</text></svg>
-        <svg class="staff-score" viewBox="0 0 220 36" aria-hidden="true">
-          <defs>
-            <mask id="staff-knockout" maskUnits="userSpaceOnUse">
-              <rect x="-20" y="-8" width="400" height="52" fill="#fff"/>
-              <text class="staff-glyph" x="110" y="18" text-anchor="middle" dominant-baseline="central" fill="#000" stroke="#000" stroke-width="0.8">for search tuning</text>
-            </mask>
-          </defs>
-          <g mask="url(#staff-knockout)" stroke="#fff" stroke-width="1.15">
-            <line x1="0" y1="2.5" x2="220" y2="2.5"/>
-            <line x1="0" y1="10.5" x2="220" y2="10.5"/>
-            <line x1="0" y1="26.5" x2="220" y2="26.5"/>
-            <line x1="0" y1="34.5" x2="220" y2="34.5"/>
-          </g>
-          <text class="staff-glyph" x="110" y="18" text-anchor="middle" dominant-baseline="central" fill="#fff">for search tuning</text>
-        </svg>
-        <span class="staff-notes" aria-hidden="true">
-          <svg viewBox="0 0 14 22"><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/></svg>
-          <svg viewBox="0 0 14 22"><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/></svg>
-        </span>
-      </div>
+      <svg class="logo-bar" viewBox="0 0 300 84" role="img" aria-label="for search tuning">
+        <defs>
+          <linearGradient id="logo-grad" x1="0" y1="0" x2="1" y2="0">
+            <stop offset="0" stop-color="#ff5f5c"/>
+            <stop offset="0.5" stop-color="#ac85b6"/>
+            <stop offset="1" stop-color="#3a8cf5"/>
+          </linearGradient>
+          <mask id="logo-gap" maskUnits="userSpaceOnUse">
+            <rect x="0" y="0" width="300" height="84" fill="#fff"/>
+            <rect x="76" y="28" width="148" height="28" rx="6" fill="#000"/>
+          </mask>
+        </defs>
+        <rect x="0" y="0" width="300" height="84" rx="42" fill="url(#logo-grad)"/>
+        <g mask="url(#logo-gap)" stroke="#fff" stroke-width="1.4" opacity="0.95">
+          <line x1="34" y1="24" x2="270" y2="24"/>
+          <line x1="34" y1="33" x2="270" y2="33"/>
+          <line x1="34" y1="42" x2="270" y2="42"/>
+          <line x1="34" y1="51" x2="270" y2="51"/>
+          <line x1="34" y1="60" x2="270" y2="60"/>
+        </g>
+        <text x="47" y="73" text-anchor="middle" font-size="76" fill="#fff" font-family="'Apple Symbols', 'Noto Music', 'Segoe UI Symbol', 'Times New Roman', serif">𝄞</text>
+        <text class="logo-words" x="150" y="42" text-anchor="middle" dominant-baseline="central" fill="#fff">for search tuning</text>
+        <g fill="#fff">
+          <g transform="translate(226 22) scale(1.78)"><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/></g>
+          <g transform="translate(249 22) scale(1.78)"><path d="M7.6 2.2h1.5v14.2H7.6z"/><path d="M9.1 2.2c3.4.4 5 2.6 4.2 5.2-1.8-1.6-4.2-1.9-4.2-1.9V2.2z"/><ellipse cx="4.2" cy="17.2" rx="4" ry="2.8" transform="rotate(-28 4.2 17.2)"/></g>
+        </g>
+      </svg>
     </div>
     <nav>
       <button type="button" data-view="home" class="nav on">Home</button>
@@ -143,7 +148,7 @@
           <div class="panel-block">
             <h2>Query categories</h2>
             <p class="hint">Groups of searches that behave alike, such as names, how-to questions, or misspellings. Each change is scored per category, so you see what it helps and what it hurts.</p>
-            <p class="hint"><strong>Start here:</strong> Infer from documents reads a sample of the documents, your use case, and your query logs (if connected), proposes categories with realistic searches, and keeps only the searches the judge finds a relevant document for. It adds next to what you have and removes nothing; then add your own. It costs a few cents.</p>
+            <p class="hint"><strong>Start here:</strong> Infer from documents reads a sample of the documents, your use case, and your query logs (if connected), aims for 10 or more categories by query shape (single words, misspellings, acronyms, people, places, lists, questions, and more), moves your existing queries into the narrower ones, and adds new searches only when the judge finds a relevant document for them. Nothing is deleted; then add your own. It costs a few cents.</p>
             <div class="row-actions">
               <button type="button" id="infer-categories" class="primary">Infer from documents</button>
               <span id="infer-status" class="hint"></span>
@@ -286,6 +291,6 @@
       <p id="login-status" class="status"></p>
     </form>
   </div>
-  <script src="/static/app.js?v=82"></script>
+  <script src="/static/app.js?v=90"></script>
 </body>
 </html>

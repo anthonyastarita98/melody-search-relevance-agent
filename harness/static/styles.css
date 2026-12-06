@@ -748,3 +748,42 @@ details.strategy-card > summary h2 { margin: 0; flex: 1; min-width: 0; }
 
 .readonly-badge { font-size: 11px; font-weight: 600; color: #555; background: #eef0f3; border-radius: 999px; padding: 1px 8px; margin-left: 6px; }
 .what-it-does { margin: 4px 0 6px; }
+
+.logo-bar { display: block; width: 100%; height: auto; }
+.logo-words { font-family: Outfit, Inter, sans-serif; font-size: 17px; font-weight: 700; letter-spacing: 0.1px; }
+
+/* Working card: a gradient shimmer while Melody works, and each step with its own spinner and timer */
+.bubble.working { flex: none; white-space: normal; min-width: 78%; position: relative; overflow: hidden; border: 1px solid transparent; background: linear-gradient(#fff, #fff) padding-box, linear-gradient(90deg, #ff6b66, #a98bb4, #3f8ff2) border-box; }
+.working-bar { height: 3px; margin: 8px -12px 2px; background: linear-gradient(90deg, transparent 0%, #ff6b66 20%, #a98bb4 50%, #3f8ff2 80%, transparent 100%); background-size: 200% 100%; animation: working-sweep 1.6s linear infinite; opacity: 0.85; }
+@keyframes working-sweep { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+.working-dots i:nth-child(1) { background: #ff6b66; }
+.working-dots i:nth-child(2) { background: #a98bb4; }
+.working-dots i:nth-child(3) { background: #3f8ff2; }
+.working-steps { list-style: none; padding-left: 0; }
+.working-steps li { display: flex; align-items: center; gap: 8px; padding: 2px 0; }
+.working-steps li.current::after { content: none; }
+.step-name { flex: 1; min-width: 0; }
+.step-time { font-variant-numeric: tabular-nums; font-size: 12px; color: var(--muted); }
+.step-spin { width: 12px; height: 12px; flex: none; border-radius: 50%; }
+.working-steps li.current .step-spin { border: 2px solid #e7e9f2; border-top-color: #ff6b66; border-right-color: #3f8ff2; animation: step-spin 0.8s linear infinite; }
+.working-steps li.done .step-spin { background: linear-gradient(135deg, #ff6b66, #3f8ff2); -webkit-mask: radial-gradient(circle, #000 0 3px, transparent 3.5px); mask: radial-gradient(circle, #000 0 3px, transparent 3.5px); }
+@keyframes step-spin { to { transform: rotate(360deg); } }
+button.busy { position: relative; padding-right: 30px; }
+button.busy::after { content: ""; position: absolute; right: 10px; top: 50%; width: 12px; height: 12px; margin-top: -6px; border-radius: 50%; border: 2px solid rgba(255,255,255,0.5); border-top-color: #fff; animation: step-spin 0.8s linear infinite; }
+
+/* Melody chat colors: the logo's red-to-blue, used as accents only */
+.drawer { background: linear-gradient(180deg, #fff7f6 0%, #ffffff 28%, #ffffff 72%, #f3f8ff 100%); }
+.drawer-head { position: relative; padding-bottom: 8px; }
+.drawer-head::after { content: ""; position: absolute; left: 0; right: 0; bottom: 0; height: 2px; border-radius: 2px; background: linear-gradient(90deg, #ff6b66, #a98bb4, #3f8ff2); opacity: 0.7; }
+.drawer-kicker { background: linear-gradient(90deg, #ff5f5c, #3a8cf5); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.bubble.you { background: linear-gradient(135deg, #ffe9e8 0%, #e8f1ff 100%); color: var(--ink); }
+.bubble.melody { background: linear-gradient(180deg, #ff6b66, #3f8ff2) left top / 3px 100% no-repeat, #fff; border: 1px solid #ebeef5; padding-left: 15px; box-shadow: 0 1px 2px rgba(30, 40, 80, 0.05); }
+.bubble.melody .who, .bubble.greeting .who { background: linear-gradient(90deg, #ff5f5c, #3a8cf5); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.bubble.log.step { border-left: 0; background: linear-gradient(180deg, #ffb3b0, #a9c9f7) left top / 2px 100% no-repeat; padding-left: 12px; }
+.bubble.log.step .who { color: #c94c49; }
+.chat-option:hover:not(:disabled) { border-color: transparent; background: linear-gradient(#fff, #fff) padding-box, linear-gradient(90deg, #ff6b66, #3f8ff2) border-box; }
+.chat-option.recommended { border-color: transparent; background: linear-gradient(90deg, #fff1f0, #edf4ff) padding-box, linear-gradient(90deg, #ff6b66, #3f8ff2) border-box; }
+.chat-option.picked { background: linear-gradient(90deg, #ff5f5c, #3a8cf5); border-color: transparent; color: #fff; }
+#chat-send { background: linear-gradient(90deg, #ff5f5c, #3a8cf5); border: 0; }
+#chat-send:hover:not(:disabled) { filter: brightness(1.05); }
+.chat-tab-item.on { border-color: #d9dbe8; box-shadow: inset 0 2px 0 #ff6b66; background: linear-gradient(180deg, #fff, #fff); }

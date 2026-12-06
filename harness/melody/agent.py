@@ -521,7 +521,8 @@ def _choices(args: dict) -> dict | None:
     for option in args.get("options") or []:
         if not isinstance(option, dict):
             continue
-        label = str(option.get("label") or "").strip()
+        # The button already says "recommended"; drop the model's own "(recommended)" so it is not said twice.
+        label = re.sub(r"\s*[(\[]?\s*recommended\s*[)\]]?\s*$", "", str(option.get("label") or ""), flags=re.I).strip()
         message = str(option.get("message") or "").strip()
         if label and message:
             options.append({"label": label[:80], "message": message[:400], "recommended": bool(option.get("recommended"))})

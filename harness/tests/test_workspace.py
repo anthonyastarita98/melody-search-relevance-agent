@@ -597,3 +597,29 @@ def test_your_judgment_lists_and_query_logs_in_many_formats(tmp_path, monkeypatc
     store.save_judgment("waterproof boots", docs[1], 3, source="llm")
     row = next(r for r in tools._queries_for() if r["query"] == "waterproof boots")
     assert row["grades"][docs[0]] == 3 and row["grades"][docs[1]] == 1
+
+
+def test_infer_moves_existing_queries_and_adds_checked_ones(tmp_path, monkeypatch):
+    fresh(tmp_path, monkeypatch)
+    from melody import infer
+
+    store.save_categories([{"name": "everything", "queries": ["running shoes", "waterproof boots"]}])
+    proposal = {"categories": [
+        {"name": "footwear words", "why": "single product words", "queries": ["sneakers"], "move": ["running shoes"]},
+        {"name": "nothing here", "why": "unanswerable", "queries": ["quantum flux capacitor"], "move": []},
+    ]}
+
+    async def fake_call(system, body, max_tokens=1200, think=None):
+        if "design a test set" in system:
+            return {}, json.dumps(proposal)
+        grade = 1 if "quantum" in body else 3
+        return {}, "\n".join(f"{n} {grade} 0.9" for n in range(1, 61))
+
+    monkeypatch.setattr(judge, "run_judge_call", fake_call)
+    monkeypatch.setattr("melody.agent.run_judge_call", fake_call)
+    out = run(infer.infer_categories())
+    cats = {c["name"]: c["queries"] for c in store.list_categories()}
+    assert cats["Footwear words"] == ["running shoes", "sneakers"]  # moved with its label, plus a checked new search
+    assert cats["everything"] == ["waterproof boots"]
+    assert "Nothing here" not in cats and out["dropped"] == ["quantum flux capacitor"]
+    assert out["moved"] == 1
